@@ -145,7 +145,7 @@
 import { mk, load, dist, getFinder, photoFromFile, findFace, processPhoto, alignTo, guessFace, cutFace } from './engine.js';
 
 // Apps Script web app URL (set after deploying apps-script/). Empty = practice mode in this browser.
-const API = '';
+const API = 'https://script.google.com/macros/s/AKfycbwcVaK1UEwk7cZX_KU1X96M_shC_C5dbbZLNzqICYVkGE0mScH-dRJ_YUjImlNphqyC/exec';
 const SCENES = [4, 6, 8, 10, 12].map(n => ({ key: 'family' + n, n }));
 const $ = id => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
