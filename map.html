@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Spot mapper (for building scenes)</title>
+<style>body{font:14px system-ui;margin:12px}canvas{max-width:100%;border:1px solid #ccc}pre{white-space:pre-wrap;font-size:10px;max-height:200px;overflow:auto}</style></head>
+<body><p>Spot mapper: finds every face in a scene and writes its spot file. <span id="st">Working…</span></p>
+<canvas id="c"></canvas><pre id="json"></pre>
+<script type="module">
+import { load, mk, mapScene } from './engine.js';
+const name = new URLSearchParams(location.search).get('scene') || 'family4';
+const img = await load('scenes/' + name + '.webp');
+const k = Math.min(1, 1536 / img.naturalWidth), W = Math.round(img.naturalWidth * k), H = Math.round(img.naturalHeight * k);
+const bg = mk(W, H); bg.getContext('2d').drawImage(img, 0, 0, W, H);
+const spots = await mapScene(bg);
+const c = document.getElementById('c'); c.width = W; c.height = H; const x = c.getContext('2d'); x.drawImage(bg, 0, 0);
+spots.forEach((s, i) => { x.strokeStyle = '#0f0'; x.lineWidth = 3; x.beginPath(); s.poly.forEach(([a, b], j) => j ? x.lineTo(a, b) : x.moveTo(a, b)); x.closePath(); x.stroke();
+  x.fillStyle = '#ff0'; x.font = 'bold 34px system-ui'; x.fillText(i + 1, s.c.x - 10, s.c.y + 12); });
+document.getElementById('json').textContent = JSON.stringify({ scene: name, W, H, spots });
+document.getElementById('st').textContent = spots.length + ' spots found';
+</script></body></html>

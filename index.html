@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Together Portrait – one family picture, one face at a time</title>
+<meta name="description" content="Can't all be home for the holidays? Make one family Christmas picture together: everyone adds their own face from wherever they are.">
+<style>
+  :root { --bg:#1b1410; --card:#2a1f19; --line:#4a382c; --ink:#fbf3e8; --dim:#c9b8a6; --gold:#f2c35b; --red:#c8402f; --green:#3f8f5a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:radial-gradient(circle at 50% -10%, #4a2a1c, var(--bg) 60%); color:var(--ink); font:16px/1.45 system-ui,-apple-system,Segoe UI,sans-serif; min-height:100vh; }
+  header { text-align:center; padding:22px 14px 6px; }
+  header h1 { margin:0; font:700 clamp(26px,5vw,40px)/1.1 Georgia,serif; color:var(--gold); }
+  header p { margin:6px 0 0; color:var(--dim); }
+  main { max-width:1060px; margin:0 auto; padding:10px 14px 40px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; margin:14px 0; }
+  h2 { margin:0 0 10px; font:700 20px Georgia,serif; color:var(--gold); }
+  h3 { margin:0 0 8px; font-size:16px; }
+  button, .btn { font:600 15px system-ui; border:0; border-radius:999px; padding:11px 18px; background:var(--red); color:#fff; cursor:pointer; }
+  button.alt { background:#3a2b22; color:var(--ink); border:1px solid var(--line); }
+  button.green { background:var(--green); }
+  button:disabled { opacity:.5; cursor:default; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  input[type=text] { font:16px system-ui; padding:10px 12px; border-radius:10px; border:1px solid var(--line); background:#140e0b; color:var(--ink); width:100%; }
+  label.sl { display:grid; grid-template-columns:110px 1fr 48px; gap:8px; align-items:center; margin:6px 0; color:var(--dim); font-size:14px; }
+  label.sl output { text-align:right; }
+  .sizes { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; }
+  .size { background:#140e0b; border:2px solid var(--line); border-radius:12px; padding:6px; color:var(--ink); text-align:center; cursor:pointer; font-weight:600; }
+  .size img { width:100%; border-radius:8px; display:block; margin-bottom:4px; aspect-ratio:3/2; object-fit:cover; }
+  .size.on { border-color:var(--gold); box-shadow:0 0 0 3px #f2c35b55; }
+  .names { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:8px; }
+  .names label { font-size:13px; color:var(--dim); }
+  .stage { position:relative; }
+  canvas.pic { width:100%; height:auto; display:block; border-radius:12px; background:#000; touch-action:manipulation; cursor:pointer; }
+  .progress { height:10px; background:#140e0b; border-radius:99px; overflow:hidden; margin:8px 0 4px; }
+  .progress i { display:block; height:100%; background:linear-gradient(90deg,var(--green),var(--gold)); width:0; transition:width .4s; }
+  .share { display:flex; gap:8px; flex-wrap:wrap; }
+  .share input { flex:1 1 260px; }
+  .note { color:var(--dim); font-size:13.5px; margin:8px 0 0; }
+  .who { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .who span { font-size:13px; padding:3px 10px; border-radius:99px; background:#140e0b; border:1px solid var(--line); }
+  .who span.in { border-color:var(--green); color:#bfe8c9; }
+  .editor { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:16px; }
+  @media (max-width:760px) { .editor { grid-template-columns:1fr; } }
+  canvas#zoom { width:100%; border-radius:12px; background:#000; touch-action:none; cursor:grab; }
+  .hidden { display:none !important; }
+  #status { min-height:1.4em; color:var(--gold); font-weight:600; margin:8px 0 0; }
+  .demo { background:#5b3b12; color:#ffe3a6; text-align:center; font-size:13px; padding:6px; }
+  footer { text-align:center; color:#8f7b69; font-size:12.5px; padding:0 14px 30px; }
+</style>
+</head>
+<body>
+<div class="demo hidden" id="demoBar">Practice mode: pictures are kept only in this browser.</div>
+<header>
+  <h1>🎄 Together Portrait</h1>
+  <p>Can't all be home for the holidays? Make one family picture together, one face at a time.</p>
+</header>
+<main>
+  <!-- ===== Start a new picture ===== -->
+  <section id="home" class="hidden">
+    <div class="card">
+      <h2>1 · How many people?</h2>
+      <div class="sizes" id="sizes"></div>
+    </div>
+    <div class="card">
+      <h2>2 · Name your picture</h2>
+      <input type="text" id="title" maxlength="80" value="Our Family Christmas 2026">
+      <h3 style="margin-top:14px">Who goes where? <span class="note">(optional: leave blank and people pick their own spot)</span></h3>
+      <div class="stage"><canvas class="pic" id="planPic"></canvas></div>
+      <div class="names" id="names" style="margin-top:10px"></div>
+    </div>
+    <div class="card">
+      <div class="row"><button id="createBtn">Create our picture</button></div>
+      <p class="note">You'll get one link to send to your family (group chat, email, anything).
+        Each person opens it, taps a spot and adds a selfie. Only the cut-out face is saved, in a private Google Drive folder,
+        and everything is deleted automatically on January 15.</p>
+    </div>
+  </section>
+
+  <!-- ===== The shared family picture ===== -->
+  <section id="family" class="hidden">
+    <div class="card">
+      <h2 id="famTitle">Our family picture</h2>
+      <div class="progress"><i id="bar"></i></div>
+      <div id="count" class="note"></div>
+      <div class="stage" style="margin-top:10px"><canvas class="pic" id="pic"></canvas></div>
+      <p id="status"></p>
+      <div class="who" id="who"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="green" id="downloadBtn">⬇ Download the picture</button>
+        <label class="note"><input type="checkbox" id="withTitle" checked> add the title</label>
+      </div>
+    </div>
+    <div class="card" id="shareCard">
+      <h2>Send it to the family</h2>
+      <div class="share"><input type="text" id="shareLink" readonly><button id="copyBtn" class="alt">Copy</button><button id="shareBtn">Share…</button></div>
+      <p class="note">Anyone with this link can add their face. <span id="expiry"></span></p>
+      <div id="ownerBox" class="hidden">
+        <h3 style="margin-top:14px">You're the organiser</h3>
+        <p class="note">Keep this private link to fix or remove any face later (it works on your other devices too):</p>
+        <div class="share"><input type="text" id="ownerLink" readonly><button id="copyOwner" class="alt">Copy</button></div>
+      </div>
+    </div>
+
+    <!-- add / fix a face -->
+    <div class="card hidden" id="editCard">
+      <h2 id="editTitle">Add your face</h2>
+      <div class="editor">
+        <div>
+          <canvas id="zoom"></canvas>
+          <p class="note">Drag to move your face. Pinch, scroll or use "Face size" to resize.</p>
+        </div>
+        <div>
+          <label class="note">Your name (shown on the list)</label>
+          <input type="text" id="myName" maxlength="30" placeholder="e.g. Grandma, Uncle Rob">
+          <div class="row" style="margin:12px 0">
+            <button id="selfieBtn">📷 Take a selfie</button>
+            <button id="chooseBtn" class="alt">Choose a photo</button>
+            <input type="file" id="file" accept="image/*" hidden>
+            <input type="file" id="selfie" accept="image/*" capture="user" hidden>
+          </div>
+          <p class="note">Best results: face the camera, good light, no glasses, hair pulled back. Your hat comes with the sweater!</p>
+          <div id="tune" class="hidden">
+            <label class="sl">Face size <input type="range" id="fSize" min="80" max="125" value="100"><output></output></label>
+            <label class="sl">Brightness <input type="range" id="fBright" min="60" max="150" value="100"><output></output></label>
+            <label class="sl">Match skin tone <input type="range" id="fMatch" min="0" max="100" value="70"><output></output></label>
+            <label class="sl">Opening size <input type="range" id="fHole" min="85" max="120" value="100"><output></output></label>
+            <label class="sl">Soft edge <input type="range" id="fSoft" min="0" max="250" value="100"><output></output></label>
+            <div class="row"><button class="alt" id="autoBtn">✨ Line me up again</button></div>
+          </div>
+          <div class="row" style="margin-top:14px">
+            <button class="green" id="saveBtn" disabled>✅ Put me in the picture</button>
+            <button class="alt" id="cancelBtn">Cancel</button>
+            <button class="alt hidden" id="removeBtn">Remove this face</button>
+          </div>
+          <p id="editStatus" class="note"></p>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+<footer>Your selfie is processed on your own device. Only the cut-out face is saved, and it's deleted after the holidays.</footer>
+
+<script type="module">
+import { mk, load, dist, getFinder, photoFromFile, findFace, processPhoto, alignTo, guessFace, cutFace } from './engine.js';
+
+// Apps Script web app URL (set after deploying apps-script/). Empty = practice mode in this browser.
+const API = '';
+const SCENES = [4, 6, 8, 10, 12].map(n => ({ key: 'family' + n, n }));
+const $ = id => document.getElementById(id);
+const qs = new URLSearchParams(location.search);
+const MOCK = !API || qs.has('mock');
+if (MOCK) $('demoBar').classList.remove('hidden');
+
+// ---------------- backend ----------------
+const tok = n => { const a = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; const r = crypto.getRandomValues(new Uint32Array(n)); return [...r].map(v => a[v % a.length]).join(''); };
+const mock = {
+  db() { return JSON.parse(localStorage.getItem('tp-mock') || '{}'); },
+  save(d) { localStorage.setItem('tp-mock', JSON.stringify(d)); },
+  async call(b) {
+    await new Promise(r => setTimeout(r, 150));
+    const d = this.db();
+    if (b.action === 'create') {
+      const id = tok(14), key = tok(20);
+      d[id] = { id, key, scene: b.scene, title: b.title, expires: '2027-01-15T00:00:00Z', spots: Array.from({ length: b.spots }, (_, i) => ({ name: (b.names || [])[i] || '', filled: false })) };
+      this.save(d); return { ok: true, id, key };
+    }
+    const f = d[b.id]; if (!f) return { ok: false, error: 'not found' };
+    if (b.action === 'get') return { ok: true, family: { ...f, key: undefined, spots: f.spots.map(s => ({ ...s, token: undefined, face: b.faces ? s.face : undefined })) } };
+    const s = f.spots[b.spot], owner = b.key && b.key === f.key;
+    if (!s) return { ok: false, error: 'no such spot' };
+    if (b.action === 'put') {
+      if (s.filled && !owner && b.token !== s.token) return { ok: false, error: 'taken' };
+      const token = s.token || tok(16);
+      Object.assign(s, { filled: true, token, face: b.face, x: b.x, y: b.y, name: b.name ?? s.name, at: new Date().toISOString() });
+      this.save(d); return { ok: true, token };
+    }
+    if (b.action === 'clear') {
+      if (!owner && b.token !== s.token) return { ok: false, error: 'not allowed' };
+      f.spots[b.spot] = { name: s.name, filled: false }; this.save(d); return { ok: true };
+    }
+    return { ok: false, error: 'unknown action' };
+  }
+};
+async function call(b) {
+  let r;
+  if (MOCK) r = await mock.call(b);
+  else if (b.action === 'get') r = await (await fetch(`${API}?id=${encodeURIComponent(b.id)}&faces=${b.faces ? 1 : 0}`)).json();
+  else r = await (await fetch(API, { method: 'POST', body: JSON.stringify(b) })).json();   // text/plain: no CORS preflight
+  if (!r.ok) throw new Error(r.error || 'failed');
+  return r;
+}
+const mine = id => JSON.parse(localStorage.getItem('tp:' + id) || '{"tokens":{}}');
+const setMine = (id, m) => localStorage.setItem('tp:' + id, JSON.stringify(m));
+
+// ---------------- scenes ----------------
+const sceneCache = {};
+async function getScene(key) {
+  if (!sceneCache[key]) sceneCache[key] = (async () => {
+    const [img, spec] = await Promise.all([load(`scenes/${key}.webp`), fetch(`scenes/${key}.json`).then(r => r.json())]);
+    const bg = mk(spec.W, spec.H); bg.getContext('2d').drawImage(img, 0, 0, spec.W, spec.H);
+    return { key, bg, W: spec.W, H: spec.H, spots: spec.spots };
+  })();
+  return sceneCache[key];
+}
+function drawMarkers(x, scene, spots, opts = {}) {
+  scene.spots.forEach((sp, i) => {
+    const s = spots ? spots[i] : null, ed = dist(sp.target.eA, sp.target.eB), r = ed * 1.45;
+    if (s && s.filled && !opts.always) return;
+    x.save();
+    x.lineWidth = Math.max(3, ed * 0.08); x.setLineDash([ed * 0.25, ed * 0.18]);
+    x.strokeStyle = opts.hi === i ? '#f2c35b' : 'rgba(255,255,255,.95)';
+    x.fillStyle = opts.hi === i ? 'rgba(242,195,91,.35)' : 'rgba(20,10,5,.35)';
+    x.beginPath(); x.ellipse(sp.c.x, sp.c.y, r * 0.85, r, 0, 0, 7); x.fill(); x.stroke();
+    x.setLineDash([]); x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.font = `700 ${Math.round(ed * 0.9)}px system-ui`; x.fillText(String(i + 1), sp.c.x, sp.c.y - ed * 0.15);
+    const nm = s && s.name || (opts.names && opts.names[i]) || '';
+    if (nm) { x.font = `600 ${Math.round(ed * 0.42)}px system-ui`; x.fillText(nm.slice(0, 14), sp.c.x, sp.c.y + ed * 0.7); }
+    x.restore();
+  });
+}
+const hitSpot = (scene, p) => {
+  let j = -1, bd = Infinity;
+  scene.spots.forEach((sp, i) => { const d = dist(p, sp.c); if (d < bd) { bd = d; j = i; } });
+  return j >= 0 && bd < dist(scene.spots[j].target.eA, scene.spots[j].target.eB) * 2.6 ? j : -1;
+};
+const toScene = (canvas, ev) => { const r = canvas.getBoundingClientRect(), k = canvas.width / r.width; return { x: (ev.clientX - r.left) * k, y: (ev.clientY - r.top) * k }; };
+
+// ================= HOME: start a picture =================
+async function home() {
+  $('home').classList.remove('hidden');
+  let pick = SCENES[2];
+  const names = {};
+  const box = $('sizes');
+  SCENES.forEach(s => {
+    const b = document.createElement('button'); b.className = 'size'; b.type = 'button';
+    b.innerHTML = `<img src="scenes/${s.key}.webp" alt=""><span>${s.n} people</span>`;
+    b.onclick = () => { pick = s; draw(); };
+    box.appendChild(b); s.btn = b;
+  });
+  async function draw() {
+    SCENES.forEach(s => s.btn.classList.toggle('on', s === pick));
+    const sc = await getScene(pick.key), c = $('planPic'), x = c.getContext('2d');
+    c.width = sc.W; c.height = sc.H; x.drawImage(sc.bg, 0, 0);
+    const list = sc.spots.map((_, i) => names[pick.key + i] || '');
+    drawMarkers(x, sc, null, { names: list });
+    const nb = $('names'); nb.innerHTML = '';
+    sc.spots.forEach((_, i) => {
+      const l = document.createElement('label'); l.textContent = 'Spot ' + (i + 1);
+      const inp = document.createElement('input'); inp.type = 'text'; inp.maxLength = 30; inp.placeholder = 'anyone'; inp.value = list[i];
+      inp.oninput = () => { names[pick.key + i] = inp.value; redrawMarkers(); };
+      l.appendChild(inp); nb.appendChild(l);
+    });
+    function redrawMarkers() { x.drawImage(sc.bg, 0, 0); drawMarkers(x, sc, null, { names: sc.spots.map((_, i) => names[pick.key + i] || '') }); }
+  }
+  draw();
+  $('createBtn').onclick = async () => {
+    $('createBtn').disabled = true; $('createBtn').textContent = 'Creating…';
+    try {
+      const sc = await getScene(pick.key);
+      const r = await call({ action: 'create', scene: pick.key, spots: sc.spots.length, title: $('title').value.trim(),
+        names: sc.spots.map((_, i) => (names[pick.key + i] || '').trim()) });
+      setMine(r.id, { key: r.key, tokens: {} });
+      location.href = `?f=${r.id}${MOCK && API ? '&mock' : ''}`;
+    } catch (e) { alert('Could not create the picture: ' + e.message); $('createBtn').disabled = false; $('createBtn').textContent = 'Create our picture'; }
+  };
+}
+
+// ================= FAMILY: the shared picture =================
+let fam = null, scene = null, faceImgs = [], me = null, famId = null, editing = null;
+async function family(id) {
+  famId = id;
+  if (qs.get('k')) { const m = mine(id); m.key = qs.get('k'); setMine(id, m); history.replaceState(null, '', `?f=${id}${qs.has('mock') ? '&mock' : ''}`); }
+  me = mine(id);
+  $('family').classList.remove('hidden');
+  try { await refresh(true); }
+  catch (e) {
+    $('famTitle').textContent = e.message === 'expired' ? 'This picture has been deleted (after the holidays)' : 'Picture not found';
+    $('shareCard').classList.add('hidden'); return;
+  }
+  const base = location.origin + location.pathname;
+  $('shareLink').value = `${base}?f=${id}${qs.has('mock') ? '&mock' : ''}`;
+  $('copyBtn').onclick = () => copy($('shareLink'), $('copyBtn'));
+  $('shareBtn').onclick = async () => {
+    const text = `Add your face to our family Christmas picture! 🎄 ${fam.title || ''}`.trim();
+    if (navigator.share) { try { await navigator.share({ title: 'Together Portrait', text, url: $('shareLink').value }); } catch (e) {} }
+    else copy($('shareLink'), $('shareBtn'));
+  };
+  if (me.key) {
+    $('ownerBox').classList.remove('hidden');
+    $('ownerLink').value = `${base}?f=${id}&k=${me.key}${qs.has('mock') ? '&mock' : ''}`;
+    $('copyOwner').onclick = () => copy($('ownerLink'), $('copyOwner'));
+  }
+  if (fam.expires) $('expiry').textContent = 'Everything is deleted on ' + new Date(fam.expires).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }) + '.';
+  $('pic').addEventListener('click', ev => {
+    const j = hitSpot(scene, toScene($('pic'), ev)); if (j < 0) return;
+    const s = fam.spots[j];
+    if (s.filled && !me.tokens[j] && !me.key) { status(`${s.name || 'Someone'} is already in spot ${j + 1}. Pick an empty spot.`); return; }
+    openEditor(j);
+  });
+  $('downloadBtn').onclick = download;
+  setInterval(() => { if (!document.hidden && !editing) refresh(false).catch(() => {}); }, 15000);
+  getFinder().catch(() => {});      // warm up the face finder
+}
+async function refresh(full) {
+  if (!full && fam) {
+    const lite = (await call({ action: 'get', id: famId, faces: false })).family;
+    const changed = lite.spots.some((s, i) => s.filled !== fam.spots[i].filled || s.at !== fam.spots[i].at || s.name !== fam.spots[i].name) || lite.title !== fam.title;
+    if (!changed) return;
+  }
+  fam = (await call({ action: 'get', id: famId, faces: true })).family;
+  scene = await getScene(fam.scene);
+  faceImgs = await Promise.all(fam.spots.map(s => s.filled && s.face ? load(s.face) : null));
+  showFamily();
+}
+function compose(x, { skip = -1, markers = true, hi = -1 } = {}) {
+  x.drawImage(scene.bg, 0, 0);
+  fam.spots.forEach((s, i) => { if (i !== skip && faceImgs[i]) x.drawImage(faceImgs[i], s.x, s.y); });
+  if (markers) drawMarkers(x, scene, fam.spots, { hi });
+}
+function showFamily() {
+  document.title = (fam.title || 'Our family picture') + ' – Together Portrait';
+  $('famTitle').textContent = fam.title || 'Our family picture';
+  const c = $('pic'); c.width = scene.W; c.height = scene.H;
+  compose(c.getContext('2d'), { hi: editing ? editing.i : -1 });
+  const n = fam.spots.length, done = fam.spots.filter(s => s.filled).length;
+  $('bar').style.width = (100 * done / n) + '%';
+  $('count').textContent = done === n ? `Everyone's in! 🎉 All ${n} faces are in the picture.` : `${done} of ${n} faces are in. Tap an empty spot to add yours.`;
+  const who = $('who'); who.innerHTML = '';
+  fam.spots.forEach((s, i) => {
+    const sp = document.createElement('span'); sp.className = s.filled ? 'in' : '';
+    sp.textContent = `${i + 1}. ${s.name || (s.filled ? 'in' : 'open')}${s.filled ? ' ✓' : ''}${me.tokens[i] ? ' (you)' : ''}`;
+    who.appendChild(sp);
+  });
+  if (!editing) status(done === n ? 'Download it and send it to everyone!' : (Object.keys(me.tokens).length ? 'You\'re in! Waiting for the others.' : 'Tap your spot: tall at the back, kids at the front. Pick the sweater you like!'));
+}
+const status = t => $('status').textContent = t;
+function copy(inp, btn) { inp.select(); navigator.clipboard.writeText(inp.value).then(() => { const t = btn.textContent; btn.textContent = 'Copied!'; setTimeout(() => btn.textContent = t, 1500); }); }
+
+// ---------------- add / fix a face ----------------
+function openEditor(i) {
+  const sp = scene.spots[i], s = fam.spots[i];
+  editing = { i, sp, photo: null, eyes: null, processed: null, face: null, baseS: 1 };
+  $('editCard').classList.remove('hidden');
+  $('editTitle').textContent = `Spot ${i + 1}${s.name ? ' · ' + s.name : ''}`;
+  $('myName').value = s.name || me.name || '';
+  $('tune').classList.add('hidden'); $('saveBtn').disabled = true; $('editStatus').textContent = '';
+  ['fSize', 'fBright', 'fMatch', 'fHole', 'fSoft'].forEach(id => $(id).value = $(id).defaultValue); syncOut();
+  $('removeBtn').classList.toggle('hidden', !(s.filled && (me.tokens[i] || me.key)));
+  // zoom window around the spot
+  const ed = dist(sp.target.eA, sp.target.eB), half = ed * 3.2;
+  editing.view = { x: Math.max(0, sp.c.x - half), y: Math.max(0, sp.c.y - half * 1.1), w: half * 2, h: half * 2.2 };
+  showFamily(); drawZoom();
+  $('editCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function closeEditor() { editing = null; $('editCard').classList.add('hidden'); showFamily(); }
+function piece() {
+  const e = editing;
+  return cutFace(scene, e.sp, e.processed, e.face, { size: +$('fHole').value, soft: +$('fSoft').value });
+}
+function drawZoom() {
+  const e = editing; if (!e) return;
+  const v = e.view, z = $('zoom'), S = Math.min(2, 720 / v.w);
+  z.width = Math.round(v.w * S); z.height = Math.round(v.h * S);
+  const full = mk(scene.W, scene.H), fx = full.getContext('2d');
+  compose(fx, { skip: e.i, markers: false });
+  if (e.processed) { const p = piece(); fx.drawImage(p.canvas, p.x, p.y); }
+  else drawMarkers(fx, scene, fam.spots.map((s, k) => k === e.i ? { ...s, filled: false } : s), { hi: e.i });
+  z.getContext('2d').drawImage(full, v.x, v.y, v.w, v.h, 0, 0, z.width, z.height);
+  e.zoomScale = S;
+}
+async function usePhoto(file) {
+  if (!file || !file.type.startsWith('image/')) { $('editStatus').textContent = 'That file is not a picture.'; return; }
+  const e = editing; $('editStatus').textContent = 'Finding your face…';
+  try { e.photo = await photoFromFile(file); } catch (err) { $('editStatus').textContent = 'Could not open that picture. Try a JPG or PNG.'; return; }
+  await lineUp();
+}
+async function lineUp() {
+  const e = editing;
+  try { e.eyes = await findFace(e.photo); } catch (err) { e.eyes = null; }
+  reprocess();
+  e.face = e.eyes ? alignTo(e.sp.target, e.eyes, e.photo) : guessFace(e.sp, e.photo);
+  e.baseS = e.face.s; $('fSize').value = 100; syncOut();
+  $('tune').classList.remove('hidden'); $('saveBtn').disabled = false;
+  $('editStatus').textContent = e.eyes ? 'Lined up! Drag to fine-tune, then tap "Put me in the picture".'
+    : 'Couldn\'t find a face automatically. Drag and resize your photo so your face fills the opening.';
+  drawZoom();
+}
+function reprocess() {
+  const e = editing; if (!e.photo) return;
+  e.processed = processPhoto(e.photo, e.eyes, e.sp.skin, { bright: +$('fBright').value, match: +$('fMatch').value });
+}
+function syncOut() { document.querySelectorAll('label.sl').forEach(l => l.querySelector('output').textContent = l.querySelector('input').value + '%'); }
+['fBright', 'fMatch'].forEach(id => $(id).addEventListener('input', () => { syncOut(); if (editing && editing.photo) { reprocess(); drawZoom(); } }));
+['fHole', 'fSoft'].forEach(id => $(id).addEventListener('input', () => { syncOut(); drawZoom(); }));
+$('fSize').addEventListener('input', () => { syncOut(); if (editing && editing.face) { editing.face.s = editing.baseS * $('fSize').value / 100; drawZoom(); } });
+$('selfieBtn').onclick = () => $('selfie').click();
+$('chooseBtn').onclick = () => $('file').click();
+$('file').onchange = () => { usePhoto($('file').files[0]); $('file').value = ''; };
+$('selfie').onchange = () => { usePhoto($('selfie').files[0]); $('selfie').value = ''; };
+$('autoBtn').onclick = () => editing && editing.photo && lineUp();
+$('cancelBtn').onclick = closeEditor;
+// drag / pinch / wheel on the zoom window
+const ptrs = new Map(); let last = null, pinch = null;
+const zpt = ev => { const z = $('zoom'), r = z.getBoundingClientRect(); return { x: (ev.clientX - r.left) * z.width / r.width, y: (ev.clientY - r.top) * z.height / r.height }; };
+function resize(f) { const v = Math.max(80, Math.min(125, +$('fSize').value * f)); $('fSize').value = v; editing.face.s = editing.baseS * v / 100; syncOut(); drawZoom(); }
+$('zoom').addEventListener('pointerdown', ev => { if (!editing || !editing.face) return; $('zoom').setPointerCapture(ev.pointerId); ptrs.set(ev.pointerId, zpt(ev));
+  if (ptrs.size === 1) last = zpt(ev); if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = dist(a, b); } });
+$('zoom').addEventListener('pointermove', ev => {
+  if (!ptrs.has(ev.pointerId)) return; const p = zpt(ev); ptrs.set(ev.pointerId, p);
+  if (ptrs.size === 2 && pinch) { const [a, b] = [...ptrs.values()], d = dist(a, b); resize(d / pinch); pinch = d; return; }
+  if (last) { const k = editing.zoomScale; editing.face.x += (p.x - last.x) / k; editing.face.y += (p.y - last.y) / k; last = p; drawZoom(); }
+});
+const endPtr = ev => { ptrs.delete(ev.pointerId); if (ptrs.size < 2) pinch = null; if (!ptrs.size) last = null; };
+$('zoom').addEventListener('pointerup', endPtr); $('zoom').addEventListener('pointercancel', endPtr);
+$('zoom').addEventListener('wheel', ev => { if (!editing || !editing.face) return; ev.preventDefault(); resize(ev.deltaY < 0 ? 1.03 : 1 / 1.03); }, { passive: false });
+
+$('saveBtn').onclick = async () => {
+  const e = editing; if (!e || !e.processed) return;
+  $('saveBtn').disabled = true; $('editStatus').textContent = 'Adding you to the picture…';
+  try {
+    const p = piece(), name = $('myName').value.trim();
+    const r = await call({ action: 'put', id: famId, spot: e.i, face: p.canvas.toDataURL('image/png'), x: p.x, y: p.y,
+      name, token: me.tokens[e.i], key: me.key });
+    me.tokens[e.i] = r.token; if (name) me.name = name; setMine(famId, me);
+    editing = null; $('editCard').classList.add('hidden');
+    await refresh(true);
+    const left = fam.spots.filter(s => !s.filled).length;
+    status(left ? `You're in! 🎉 ${left} to go. Send the link to whoever's next.` : 'That was the last face. Everyone\'s in! 🎉 Download the picture.');
+    $('family').scrollIntoView({ behavior: 'smooth' });
+  } catch (err) {
+    $('saveBtn').disabled = false;
+    $('editStatus').textContent = err.message === 'taken' ? 'Someone just took this spot. Pick another one.' : 'Could not save: ' + err.message + '. Try again.';
+  }
+};
+$('removeBtn').onclick = async () => {
+  const e = editing; if (!e || !confirm('Remove the face from this spot?')) return;
+  try { await call({ action: 'clear', id: famId, spot: e.i, token: me.tokens[e.i], key: me.key }); delete me.tokens[e.i]; setMine(famId, me); closeEditor(); await refresh(true); }
+  catch (err) { $('editStatus').textContent = 'Could not remove: ' + err.message; }
+};
+
+// ---------------- download ----------------
+function download() {
+  const withT = $('withTitle').checked && fam.title, band = withT ? Math.round(scene.H * 0.1) : 0;
+  const c = mk(scene.W, scene.H + band), x = c.getContext('2d');
+  compose(x, { markers: false });
+  if (withT) {
+    x.fillStyle = '#2a1712'; x.fillRect(0, scene.H, scene.W, band);
+    x.fillStyle = '#f2c35b'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    let size = Math.round(band * 0.5); x.font = `700 ${size}px Georgia, serif`;
+    const w = x.measureText(fam.title).width; if (w > scene.W * 0.9) { size = Math.floor(size * scene.W * 0.9 / w); x.font = `700 ${size}px Georgia, serif`; }
+    x.fillText(fam.title, scene.W / 2, scene.H + band / 2);
+  }
+  c.toBlob(b => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(b);
+    a.download = (fam.title || 'family-picture').replace(/[^a-z0-9]+/gi, '-').toLowerCase() + '.png';
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }, 'image/png');
+}
+
+// ---------------- start ----------------
+if (qs.get('f')) family(qs.get('f').replace(/[^A-Za-z0-9]/g, '')); else home();
+window.__tp = { call, get fam() { return fam; }, get scene() { return scene; }, get editing() { return editing; }, openEditor, usePhoto, refresh };  // for testing
+</script>
+</body>
+</html>
