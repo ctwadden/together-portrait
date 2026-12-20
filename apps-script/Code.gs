@@ -10,7 +10,7 @@
  * Run setup() once from the editor to create the folder and the daily clean-up trigger.
  */
 const ROOT_NAME = 'Together Portrait data';
-const MAX_FACE_BYTES = 600 * 1024;           // one face cut-out (PNG data URL)
+const MAX_FACE_BYTES = 1200 * 1024;          // one face cut-out (PNG data URL; hair mode pieces are bigger)
 const MAX_SPOTS = 16;
 const DEFAULT_EXPIRY = () => {               // Jan 15 after the coming Christmas
   const now = new Date(), y = now.getMonth() >= 1 ? now.getFullYear() + 1 : now.getFullYear();
@@ -71,7 +71,7 @@ function put_(b) {
     const bytes = Utilities.base64Decode(b.face.split(',')[1]);
     const old = folder.getFilesByName('spot-' + i + '.png'); while (old.hasNext()) old.next().setTrashed(true);
     folder.createFile(Utilities.newBlob(bytes, 'image/png', 'spot-' + i + '.png'));
-    Object.assign(s, { filled: true, token, x: Math.round(+b.x || 0), y: Math.round(+b.y || 0),
+    Object.assign(s, { filled: true, token, x: Math.round(+b.x || 0), y: Math.round(+b.y || 0), mode: b.mode === 'hair' ? 'hair' : 'hat',
       name: b.name != null ? String(b.name).slice(0, 30) : s.name, at: new Date().toISOString() });
     save_(folder, meta);
     return { ok: true, token };
@@ -120,7 +120,7 @@ function read_(id, withFaces) {
   return {
     id: meta.id, scene: meta.scene, title: meta.title, expires: meta.expires,
     spots: meta.spots.map((s, i) => {
-      const o = { name: s.name, filled: !!s.filled, x: s.x, y: s.y, at: s.at };
+      const o = { name: s.name, filled: !!s.filled, x: s.x, y: s.y, at: s.at, mode: s.mode || 'hat' };
       if (withFaces && s.filled) {
         const it = folder.getFilesByName('spot-' + i + '.png');
         if (it.hasNext()) o.face = 'data:image/png;base64,' + Utilities.base64Encode(it.next().getBlob().getBytes());

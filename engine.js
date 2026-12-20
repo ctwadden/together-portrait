@@ -55,8 +55,8 @@ export async function photoFromFile(file) {
 export async function findFace(photo) {
   const fl = await getFinder(), L = (fl.detect(photo).faceLandmarks || [])[0];
   if (!L) return null;
-  const t = keyPoints(i => ({ x: L[i].x * photo.width, y: L[i].y * photo.height }));
-  return { ...t, skin: skinOf(photo, t) };
+  const P = i => ({ x: L[i].x * photo.width, y: L[i].y * photo.height }), t = keyPoints(P);
+  return { ...t, skin: skinOf(photo, t), fw: dist(P(234), P(454)) };   // fw: cheek to cheek
 }
 // brightness + colour match to the spot's skin tone
 export function processPhoto(photo, eyes, spotSkin, { bright = 100, match = 70 } = {}) {
@@ -86,7 +86,7 @@ export function guessFace(spot, photo) {
   return { s: (ed * 2.6) / (photo.width * 0.55), r: 0, x: spot.c.x, y: spot.c.y };
 }
 export function drawPhoto(x, img, f) {
-  x.save(); x.translate(f.x, f.y); x.rotate(f.r); x.scale(f.s, f.s); x.drawImage(img, -img.width / 2, -img.height / 2); x.restore();
+  x.save(); x.translate(f.x, f.y); x.rotate(f.r); x.scale(f.s * (f.k || 1), f.s); x.drawImage(img, -img.width / 2, -img.height / 2); x.restore();
 }
 
 // ---- spots (face holes in a scene) ----
@@ -135,6 +135,81 @@ export function cutFace(scene, spot, processed, face, { size = 100, soft = 100 }
   x.globalCompositeOperation = 'destination-in';
   x.translate(spot.c.x, spot.c.y); x.scale(k, k); x.translate(-spot.c.x, -spot.c.y);
   x.drawImage(holeMask(spot, W, H, feather), 0, 0);
+  return { canvas: c, x: x0, y: y0 };
+}
+
+// ---- "my own hair" mode: head + hair cut-out from the selfie ----
+const SEG_MODEL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite';
+let segP = null;
+export function getSegmenter() {
+  if (!segP) segP = (async () => {
+    const V = await import(MP + '/vision_bundle.mjs');
+    const fs = await V.FilesetResolver.forVisionTasks(MP + '/wasm');
+    const opts = d => ({ baseOptions: { modelAssetPath: SEG_MODEL, delegate: d }, runningMode: 'IMAGE', outputCategoryMask: false, outputConfidenceMasks: true });
+    try { return await V.ImageSegmenter.createFromOptions(fs, opts('GPU')); }
+    catch (e) { return await V.ImageSegmenter.createFromOptions(fs, opts('CPU')); }
+  })();
+  segP.catch(() => { segP = null; });
+  return segP;
+}
+const smooth = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+// Finds hair + face (+ a little neck) in the selfie. Returns { mask, ox, oy }: a soft white-on-transparent
+// mask of the head, for the part of the photo starting at (ox, oy). Classes: 0 bg, 1 hair, 2 body skin, 3 face skin, 4 clothes, 5 other.
+export async function findHead(photo, eyes) {
+  const W = photo.width, H = photo.height;
+  let ox = 0, oy = 0, w = W, h = H, ed = W * 0.12, mid = { x: W / 2, y: H * 0.4 }, chin = H * 0.6;
+  if (eyes) {
+    ed = dist(eyes.eA, eyes.eB); mid = avg(eyes.eA, eyes.eB);
+    chin = eyes.m.y + (eyes.m.y - mid.y) * 0.75;
+    ox = Math.max(0, Math.round(mid.x - ed * 3.4)); oy = Math.max(0, Math.round(mid.y - ed * 3.2));
+    w = Math.min(W, Math.round(mid.x + ed * 3.4)) - ox; h = Math.min(H, Math.round(mid.y + ed * 4.6)) - oy;
+  }
+  const crop = mk(w, h); crop.getContext('2d').drawImage(photo, ox, oy, w, h, 0, 0, w, h);
+  const seg = await getSegmenter(), r = seg.segment(crop), cm = r.confidenceMasks;
+  const mw = cm[0].width, mh = cm[0].height;
+  const hair = cm[1].getAsFloat32Array(), body = cm[2].getAsFloat32Array(), face = cm[3].getAsFloat32Array();
+  const small = mk(mw, mh), sx = small.getContext('2d'), d = sx.createImageData(mw, mh), p = d.data;
+  const neck0 = chin - ed * 0.15, neck1 = chin + ed * 0.7, bottom = oy + h, fade0 = bottom - ed * 0.9;
+  for (let y = 0; y < mh; y++) {
+    const py = oy + (y + 0.5) * h / mh;
+    const neckK = 1 - smooth(neck0, neck1, py), bottomK = eyes ? 1 - smooth(fade0, bottom, py) : 1;
+    for (let x = 0; x < mw; x++) {
+      const i = y * mw + x, px = ox + (x + 0.5) * w / mw;
+      const nearNeck = Math.abs(px - mid.x) < ed * 1.1 ? neckK : 0;
+      const v = Math.max(hair[i] + face[i], body[i] * nearNeck);
+      p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = 255; p[i * 4 + 3] = 255 * smooth(0.35, 0.75, v) * bottomK;
+    }
+  }
+  sx.putImageData(d, 0, 0);
+  if (r.close) r.close(); else cm.forEach(m => m.close && m.close());
+  const big = mk(w, h), bx = big.getContext('2d'); bx.imageSmoothingQuality = 'high'; bx.drawImage(small, 0, 0, w, h);
+  return { mask: blurAlpha(big, Math.max(2, ed * 0.05)), ox, oy };
+}
+// Hair mode: how much wider to draw the selfie so its cheeks cover the scene person's (max 20%; covers their ears too).
+export function hairStretch(spot, eyes, face) {
+  if (!eyes || !eyes.fw) return 1;
+  const xs = spot.poly.map(p => p[0]), want = (Math.max(...xs) - Math.min(...xs)) / 0.9 * 1.1;
+  return Math.max(1, Math.min(1.2, want / (eyes.fw * face.s)));
+}
+// Head + hair piece for a spot: the selfie's head outline joined with the spot's face opening (so the
+// scene's face never peeks out), lined up like cutFace. Returns { canvas, x, y } in scene pixels.
+export function cutHead(scene, spot, processed, face, head, opts = {}) {
+  const { W, H } = scene, oval = cutFace(scene, spot, processed, face, opts);
+  const hw = head.mask.width, hh = head.mask.height;
+  const img = mk(hw, hh), ix = img.getContext('2d');
+  ix.drawImage(processed, head.ox, head.oy, hw, hh, 0, 0, hw, hh);
+  ix.globalCompositeOperation = 'destination-in'; ix.drawImage(head.mask, 0, 0);
+  // where does the head piece land in the scene?
+  const lx = head.ox - processed.width / 2, ly = head.oy - processed.height / 2;
+  const pts = [[lx, ly], [lx + hw, ly], [lx, ly + hh], [lx + hw, ly + hh]].map(([a, b]) => {
+    const u = a * face.s * (face.k || 1), v = b * face.s;
+    return [face.x + u * Math.cos(face.r) - v * Math.sin(face.r), face.y + u * Math.sin(face.r) + v * Math.cos(face.r)];
+  });
+  const x0 = Math.max(0, Math.floor(Math.min(oval.x, ...pts.map(q => q[0])))), y0 = Math.max(0, Math.floor(Math.min(oval.y, ...pts.map(q => q[1]))));
+  const x1 = Math.min(W, Math.ceil(Math.max(oval.x + oval.canvas.width, ...pts.map(q => q[0])))), y1 = Math.min(H, Math.ceil(Math.max(oval.y + oval.canvas.height, ...pts.map(q => q[1]))));
+  const c = mk(Math.max(1, x1 - x0), Math.max(1, y1 - y0)), x = c.getContext('2d');
+  x.drawImage(oval.canvas, oval.x - x0, oval.y - y0);
+  x.save(); x.translate(face.x - x0, face.y - y0); x.rotate(face.r); x.scale(face.s * (face.k || 1), face.s); x.drawImage(img, lx, ly); x.restore();
   return { canvas: c, x: x0, y: y0 };
 }
 

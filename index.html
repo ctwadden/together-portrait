@@ -44,6 +44,9 @@
   @media (max-width:760px) { .editor { grid-template-columns:1fr; } }
   canvas#zoom { width:100%; border-radius:12px; background:#000; touch-action:none; cursor:grab; }
   .hidden { display:none !important; }
+  .modes { display:flex; gap:8px; margin:4px 0 2px; }
+  .modes .mode { flex:1; padding:9px 12px; }
+  .modes .mode.on { background:var(--gold); color:#2a1712; border-color:var(--gold); }
   #status { min-height:1.4em; color:var(--gold); font-weight:600; margin:8px 0 0; }
   .demo { background:#5b3b12; color:#ffe3a6; text-align:center; font-size:13px; padding:6px; }
   footer { text-align:center; color:#8f7b69; font-size:12.5px; padding:0 14px 30px; }
@@ -119,7 +122,11 @@
             <input type="file" id="file" accept="image/*" hidden>
             <input type="file" id="selfie" accept="image/*" capture="user" hidden>
           </div>
-          <p class="note">Best results: face the camera, good light, no glasses, hair pulled back. Your hat comes with the sweater!</p>
+          <div class="modes" role="group" aria-label="Hat or your own hair">
+            <button type="button" class="alt mode on" data-mode="hat" aria-pressed="true">🎩 Hat</button>
+            <button type="button" class="alt mode" data-mode="hair" aria-pressed="false">💇 My hair</button>
+          </div>
+          <p class="note" id="tip"></p>
           <div id="tune" class="hidden">
             <label class="sl">Face size <input type="range" id="fSize" min="80" max="125" value="100"><output></output></label>
             <label class="sl">Brightness <input type="range" id="fBright" min="60" max="150" value="100"><output></output></label>
@@ -142,11 +149,12 @@
 <footer>Your selfie is processed on your own device. Only the cut-out face is saved, and it's deleted after the holidays.</footer>
 
 <script type="module">
-import { mk, load, dist, getFinder, photoFromFile, findFace, processPhoto, alignTo, guessFace, cutFace } from './engine.js';
+import { mk, load, dist, getFinder, getSegmenter, photoFromFile, findFace, findHead, processPhoto, alignTo, guessFace, cutFace, cutHead, hairStretch } from './engine.js?v=hair2';
 
 // Apps Script web app URL (set after deploying apps-script/). Empty = practice mode in this browser.
 const API = 'https://script.google.com/macros/s/AKfycbwcVaK1UEwk7cZX_KU1X96M_shC_C5dbbZLNzqICYVkGE0mScH-dRJ_YUjImlNphqyC/exec';
 const SCENES = [4, 6, 8, 10, 12].map(n => ({ key: 'family' + n, n }));
+const V = 'hair2';   // bump when scenes/ files change, so browsers don't keep old copies
 const $ = id => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
 const MOCK = !API || qs.has('mock');
@@ -172,7 +180,7 @@ const mock = {
     if (b.action === 'put') {
       if (s.filled && !owner && b.token !== s.token) return { ok: false, error: 'taken' };
       const token = s.token || tok(16);
-      Object.assign(s, { filled: true, token, face: b.face, x: b.x, y: b.y, name: b.name ?? s.name, at: new Date().toISOString() });
+      Object.assign(s, { filled: true, token, face: b.face, x: b.x, y: b.y, mode: b.mode === 'hair' ? 'hair' : 'hat', name: b.name ?? s.name, at: new Date().toISOString() });
       this.save(d); return { ok: true, token };
     }
     if (b.action === 'clear') {
@@ -197,8 +205,10 @@ const setMine = (id, m) => localStorage.setItem('tp:' + id, JSON.stringify(m));
 const sceneCache = {};
 async function getScene(key) {
   if (!sceneCache[key]) sceneCache[key] = (async () => {
-    const [img, spec] = await Promise.all([load(`scenes/${key}.webp`), fetch(`scenes/${key}.json`).then(r => r.json())]);
+    const [img, spec] = await Promise.all([load(`scenes/${key}.webp`), fetch(`scenes/${key}.json?v=${V}`).then(r => r.json())]);
     const bg = mk(spec.W, spec.H); bg.getContext('2d').drawImage(img, 0, 0, spec.W, spec.H);
+    // hair mode: the scene with this person's hat taken off (a small patch per spot)
+    await Promise.all(spec.spots.map(async (sp, i) => { sp.plateImg = sp.plate ? await load(`scenes/plates/${key}-${i}.webp?v=${V}`).catch(() => null) : null; }));
     return { key, bg, W: spec.W, H: spec.H, spots: spec.spots };
   })();
   return sceneCache[key];
@@ -305,7 +315,7 @@ async function family(id) {
 async function refresh(full) {
   if (!full && fam) {
     const lite = (await call({ action: 'get', id: famId, faces: false })).family;
-    const changed = lite.spots.some((s, i) => s.filled !== fam.spots[i].filled || s.at !== fam.spots[i].at || s.name !== fam.spots[i].name) || lite.title !== fam.title;
+    const changed = lite.spots.some((s, i) => s.filled !== fam.spots[i].filled || s.at !== fam.spots[i].at || s.name !== fam.spots[i].name || s.mode !== fam.spots[i].mode) || lite.title !== fam.title;
     if (!changed) return;
   }
   fam = (await call({ action: 'get', id: famId, faces: true })).family;
@@ -313,9 +323,16 @@ async function refresh(full) {
   faceImgs = await Promise.all(fam.spots.map(s => s.filled && s.face ? load(s.face) : null));
   showFamily();
 }
-function compose(x, { skip = -1, markers = true, hi = -1 } = {}) {
+// live = { i, mode, piece }: the face being edited, drawn in its place in the order
+function compose(x, { skip = -1, markers = true, hi = -1, live = null } = {}) {
   x.drawImage(scene.bg, 0, 0);
-  fam.spots.forEach((s, i) => { if (i !== skip && faceImgs[i]) x.drawImage(faceImgs[i], s.x, s.y); });
+  const modeOf = i => live && live.i === i ? (live.piece ? live.mode : null) : i === skip ? null : (faceImgs[i] && fam.spots[i].mode);
+  // hats off first (all hair-mode spots), then every face, back row first, so heads overlap correctly
+  scene.spots.forEach((sp, i) => { if (modeOf(i) === 'hair' && sp.plateImg) x.drawImage(sp.plateImg, sp.plate[0], sp.plate[1]); });
+  fam.spots.forEach((s, i) => {
+    if (live && live.i === i) { if (live.piece) x.drawImage(live.piece.canvas, live.piece.x, live.piece.y); }
+    else if (i !== skip && faceImgs[i]) x.drawImage(faceImgs[i], s.x, s.y);
+  });
   if (markers) drawMarkers(x, scene, fam.spots, { hi });
 }
 function showFamily() {
@@ -340,7 +357,8 @@ function copy(inp, btn) { inp.select(); navigator.clipboard.writeText(inp.value)
 // ---------------- add / fix a face ----------------
 function openEditor(i) {
   const sp = scene.spots[i], s = fam.spots[i];
-  editing = { i, sp, photo: null, eyes: null, processed: null, face: null, baseS: 1 };
+  editing = { i, sp, photo: null, eyes: null, processed: null, face: null, baseS: 1, head: null, mode: s.filled && s.mode === 'hair' ? 'hair' : 'hat' };
+  setMode(editing.mode, false);
   $('editCard').classList.remove('hidden');
   $('editTitle').textContent = `Spot ${i + 1}${s.name ? ' · ' + s.name : ''}`;
   $('myName').value = s.name || me.name || '';
@@ -355,29 +373,50 @@ function openEditor(i) {
 }
 function closeEditor() { editing = null; $('editCard').classList.add('hidden'); showFamily(); }
 function piece() {
-  const e = editing;
-  return cutFace(scene, e.sp, e.processed, e.face, { size: +$('fHole').value, soft: +$('fSoft').value });
+  const e = editing, o = { size: +$('fHole').value, soft: +$('fSoft').value };
+  e.face.k = e.mode === 'hair' && e.head ? hairStretch(e.sp, e.eyes, e.face) : 1;
+  return e.mode === 'hair' && e.head ? cutHead(scene, e.sp, e.processed, e.face, e.head, o) : cutFace(scene, e.sp, e.processed, e.face, o);
 }
+const TIPS = {
+  hat: 'Best results: face the camera, good light, no glasses, hair pulled back. Your hat comes with the sweater!',
+  hair: 'Your own hair, no hat. Best results: face the camera, good light, a plain wall behind you, hair off your face.'
+};
+async function setMode(m, redraw = true) {
+  const e = editing; if (!e) return;
+  e.mode = m;
+  document.querySelectorAll('.modes .mode').forEach(b => { const on = b.dataset.mode === m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $('tip').textContent = TIPS[m];
+  if (m === 'hair') getSegmenter().catch(() => {});
+  if (redraw) { await ensureHead(); drawZoom(); }
+}
+async function ensureHead() {
+  const e = editing;
+  if (!e || e.mode !== 'hair' || !e.photo || e.head) return;
+  const was = $('editStatus').textContent; $('editStatus').textContent = 'Finding your hair…';
+  try { const h = await findHead(e.photo, e.eyes); if (editing === e) e.head = h; $('editStatus').textContent = was; }
+  catch (err) { $('editStatus').textContent = 'Couldn\'t find your hair, so you get a hat this time. (' + err.message + ')'; }
+}
+document.querySelectorAll('.modes .mode').forEach(b => b.onclick = () => setMode(b.dataset.mode));
 function drawZoom() {
   const e = editing; if (!e) return;
   const v = e.view, z = $('zoom'), S = Math.min(2, 720 / v.w);
   z.width = Math.round(v.w * S); z.height = Math.round(v.h * S);
   const full = mk(scene.W, scene.H), fx = full.getContext('2d');
-  compose(fx, { skip: e.i, markers: false });
-  if (e.processed) { const p = piece(); fx.drawImage(p.canvas, p.x, p.y); }
-  else drawMarkers(fx, scene, fam.spots.map((s, k) => k === e.i ? { ...s, filled: false } : s), { hi: e.i });
+  compose(fx, { skip: e.i, markers: false, live: e.processed ? { i: e.i, mode: e.mode === 'hair' && e.head ? 'hair' : 'hat', piece: piece() } : null });
+  if (!e.processed) drawMarkers(fx, scene, fam.spots.map((s, k) => k === e.i ? { ...s, filled: false } : s), { hi: e.i });
   z.getContext('2d').drawImage(full, v.x, v.y, v.w, v.h, 0, 0, z.width, z.height);
   e.zoomScale = S;
 }
 async function usePhoto(file) {
   if (!file || !file.type.startsWith('image/')) { $('editStatus').textContent = 'That file is not a picture.'; return; }
   const e = editing; $('editStatus').textContent = 'Finding your face…';
-  try { e.photo = await photoFromFile(file); } catch (err) { $('editStatus').textContent = 'Could not open that picture. Try a JPG or PNG.'; return; }
+  try { e.photo = await photoFromFile(file); e.head = null; } catch (err) { $('editStatus').textContent = 'Could not open that picture. Try a JPG or PNG.'; return; }
   await lineUp();
 }
 async function lineUp() {
   const e = editing;
   try { e.eyes = await findFace(e.photo); } catch (err) { e.eyes = null; }
+  e.head = null; await ensureHead();
   reprocess();
   e.face = e.eyes ? alignTo(e.sp.target, e.eyes, e.photo) : guessFace(e.sp, e.photo);
   e.baseS = e.face.s; $('fSize').value = 100; syncOut();
@@ -421,7 +460,7 @@ $('saveBtn').onclick = async () => {
   try {
     const p = piece(), name = $('myName').value.trim();
     const r = await call({ action: 'put', id: famId, spot: e.i, face: p.canvas.toDataURL('image/png'), x: p.x, y: p.y,
-      name, token: me.tokens[e.i], key: me.key });
+      name, token: me.tokens[e.i], key: me.key, mode: e.mode === 'hair' && e.head ? 'hair' : 'hat' });
     me.tokens[e.i] = r.token; if (name) me.name = name; setMine(famId, me);
     editing = null; $('editCard').classList.add('hidden');
     await refresh(true);
