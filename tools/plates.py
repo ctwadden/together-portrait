@@ -34,7 +34,7 @@ for i, sp in enumerate(spec['spots']):
     xs = [p[0] for p in sp['poly']]; ys = [p[1] for p in sp['poly']]
     fw, fh = max(xs) - min(xs), max(ys) - min(ys)
     bx0, bx1 = max(0, min(xs) - 0.9 * fw), min(W, max(xs) + 0.9 * fw)
-    by0, by1 = max(0, min(ys) - 1.7 * fh), min(H, max(ys) + 0.9 * fh)   # low enough for ear-flap ties
+    by0, by1 = max(0, min(ys) - 1.7 * fh), min(H, max(ys) + 1.6 * fh)   # low enough for ear-flap ties and their pom-poms
     box = np.zeros((H // K, W // K), bool)
     box[int(by0 / K):int(by1 / K), int(bx0 / K):int(bx1 / K)] = True
     # the head itself (face opening, a bit bigger) always counts
