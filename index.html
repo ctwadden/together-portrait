@@ -30,6 +30,8 @@
   .size { background:#140e0b; border:2px solid var(--line); border-radius:12px; padding:6px; color:var(--ink); text-align:center; cursor:pointer; font-weight:600; }
   .size img { width:100%; border-radius:8px; display:block; margin-bottom:4px; aspect-ratio:3/2; object-fit:cover; }
   .size.on { border-color:var(--gold); box-shadow:0 0 0 3px #f2c35b55; }
+  .settings { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:10px; }
+  .settings .size span { font-size:16px; }
   .names { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:8px; }
   .names label { font-size:13px; color:var(--dim); }
   .stage { position:relative; }
@@ -65,13 +67,17 @@
   <!-- ===== Start a new picture ===== -->
   <section id="home" class="hidden">
     <div class="card">
-      <h2>1 · How many people?</h2>
+      <h2>1 · Where?</h2>
+      <div class="settings" id="settings"></div>
+    </div>
+    <div class="card">
+      <h2>2 · How many people?</h2>
       <div class="sizes" id="sizes"></div>
     </div>
     <div class="card">
-      <h2>2 · Name your picture</h2>
+      <h2>3 · Name your picture</h2>
       <input type="text" id="title" maxlength="80" value="Our Family Christmas 2026">
-      <h3 style="margin-top:14px">Who goes where? <span class="note">(optional: leave blank and people pick their own spot)</span></h3>
+      <h3 style="margin-top:14px">Who goes where? <span class="note">(optional: leave blank and people pick their own spot. Spots marked "child" are the small ones.)</span></h3>
       <div class="stage"><canvas class="pic" id="planPic"></canvas></div>
       <div class="names" id="names" style="margin-top:10px"></div>
     </div>
@@ -156,8 +162,13 @@ import { mk, load, dist, getFinder, getSegmenter, photoFromFile, findFace, findH
 
 // Apps Script web app URL (set after deploying apps-script/). Empty = practice mode in this browser.
 const API = 'https://script.google.com/macros/s/AKfycbwcVaK1UEwk7cZX_KU1X96M_shC_C5dbbZLNzqICYVkGE0mScH-dRJ_YUjImlNphqyC/exec';
-const SCENES = [4, 6, 8, 10, 12].map(n => ({ key: 'family' + n, n }));
-const V = 'hair3';   // bump when scenes/ files change, so browsers don't keep old copies
+const SETTINGS = [
+  { id: 'family', name: '🎄 By the tree' },
+  { id: 'fire',   name: '🔥 By the fireplace' },
+  { id: 'snow',   name: '🛷 Snow day' },
+];
+const SIZES = [4, 6, 8, 10, 12];
+const V = 'scenes6';   // bump when scenes/ files change, so browsers don't keep old copies
 const $ = id => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
 const MOCK = !API || qs.has('mock');
@@ -211,7 +222,10 @@ async function getScene(key) {
     const [img, spec] = await Promise.all([load(`scenes/${key}.webp`), fetch(`scenes/${key}.json?v=${V}`).then(r => r.json())]);
     const bg = mk(spec.W, spec.H); bg.getContext('2d').drawImage(img, 0, 0, spec.W, spec.H);
     // hair mode: the scene with this person's hat taken off (a small patch per spot)
-    await Promise.all(spec.spots.map(async (sp, i) => { sp.plateImg = sp.plate ? await load(`scenes/plates/${key}-${i}.webp?v=${V}`).catch(() => null) : null; }));
+    await Promise.all(spec.spots.map(async (sp, i) => {
+    sp.plateImg = sp.plate ? await load(`scenes/plates/${key}-${i}.webp?v=${V}`).catch(() => null) : null;
+    sp.hatImg = sp.hat ? await load(`scenes/plates/${key}-${i}-hat.webp?v=${V}`).catch(() => null) : null;   // their own hat, put back when they keep it
+  }));
     return { key, bg, W: spec.W, H: spec.H, spots: spec.spots };
   })();
   return sceneCache[key];
@@ -229,6 +243,7 @@ function drawMarkers(x, scene, spots, opts = {}) {
     x.font = `700 ${Math.round(ed * 0.9)}px system-ui`; x.fillText(String(i + 1), sp.c.x, sp.c.y - ed * 0.15);
     const nm = s && s.name || (opts.names && opts.names[i]) || '';
     if (nm) { x.font = `600 ${Math.round(ed * 0.42)}px system-ui`; x.fillText(nm.slice(0, 14), sp.c.x, sp.c.y + ed * 0.7); }
+    else if (sp.kid) { x.font = `600 ${Math.round(ed * 0.38)}px system-ui`; x.fillText('child', sp.c.x, sp.c.y + ed * 0.7); }
     x.restore();
   });
 }
@@ -242,37 +257,50 @@ const toScene = (canvas, ev) => { const r = canvas.getBoundingClientRect(), k = 
 // ================= HOME: start a picture =================
 async function home() {
   $('home').classList.remove('hidden');
-  let pick = SCENES[2];
+  let set = SETTINGS[0], n = 8;
+  const key = () => set.id + n;
   const names = {};
-  const box = $('sizes');
-  SCENES.forEach(s => {
+  SETTINGS.forEach(t => {
     const b = document.createElement('button'); b.className = 'size'; b.type = 'button';
-    b.innerHTML = `<img src="scenes/${s.key}.webp" alt=""><span>${s.n} people</span>`;
-    b.onclick = () => { pick = s; draw(); };
-    box.appendChild(b); s.btn = b;
+    b.innerHTML = `<img src="scenes/${t.id}6.webp" alt=""><span>${t.name}</span>`;
+    b.onclick = () => { set = t; sizeButtons(); draw(); };
+    $('settings').appendChild(b); t.btn = b;
   });
+  const sizeBtns = SIZES.map(m => {
+    const b = document.createElement('button'); b.className = 'size'; b.type = 'button';
+    b.onclick = () => { n = m; draw(); };
+    $('sizes').appendChild(b); return b;
+  });
+  function sizeButtons() {
+    SIZES.forEach((m, j) => { sizeBtns[j].innerHTML = `<img src="scenes/${set.id + m}.webp" alt=""><span>${m} people</span>`; });
+  }
+  sizeButtons();
+  let drawing = 0;
   async function draw() {
-    SCENES.forEach(s => s.btn.classList.toggle('on', s === pick));
-    const sc = await getScene(pick.key), c = $('planPic'), x = c.getContext('2d');
-    c.width = sc.W; c.height = sc.H; x.drawImage(sc.bg, 0, 0);
-    const list = sc.spots.map((_, i) => names[pick.key + i] || '');
-    drawMarkers(x, sc, null, { names: list });
+    SETTINGS.forEach(t => t.btn.classList.toggle('on', t === set));
+    SIZES.forEach((m, j) => sizeBtns[j].classList.toggle('on', m === n));
+    const k = key(), ticket = ++drawing;
+    const sc = await getScene(k); if (ticket !== drawing) return;
+    const c = $('planPic'), x = c.getContext('2d');
+    c.width = sc.W; c.height = sc.H;
+    const list = () => sc.spots.map((_, i) => names[k + i] || '');
+    const redraw = () => { x.drawImage(sc.bg, 0, 0); drawMarkers(x, sc, null, { names: list(), kids: true }); };
+    redraw();
     const nb = $('names'); nb.innerHTML = '';
-    sc.spots.forEach((_, i) => {
-      const l = document.createElement('label'); l.textContent = 'Spot ' + (i + 1);
-      const inp = document.createElement('input'); inp.type = 'text'; inp.maxLength = 30; inp.placeholder = 'anyone'; inp.value = list[i];
-      inp.oninput = () => { names[pick.key + i] = inp.value; redrawMarkers(); };
+    sc.spots.forEach((sp, i) => {
+      const l = document.createElement('label'); l.textContent = 'Spot ' + (i + 1) + (sp.kid ? ' (child)' : '');
+      const inp = document.createElement('input'); inp.type = 'text'; inp.maxLength = 30; inp.placeholder = 'anyone'; inp.value = list()[i];
+      inp.oninput = () => { names[k + i] = inp.value; redraw(); };
       l.appendChild(inp); nb.appendChild(l);
     });
-    function redrawMarkers() { x.drawImage(sc.bg, 0, 0); drawMarkers(x, sc, null, { names: sc.spots.map((_, i) => names[pick.key + i] || '') }); }
   }
   draw();
   $('createBtn').onclick = async () => {
     $('createBtn').disabled = true; $('createBtn').textContent = 'Creating…';
     try {
-      const sc = await getScene(pick.key);
-      const r = await call({ action: 'create', scene: pick.key, spots: sc.spots.length, title: $('title').value.trim(),
-        names: sc.spots.map((_, i) => (names[pick.key + i] || '').trim()) });
+      const k = key(), sc = await getScene(k);
+      const r = await call({ action: 'create', scene: k, spots: sc.spots.length, title: $('title').value.trim(),
+        names: sc.spots.map((_, i) => (names[k + i] || '').trim()) });
       setMine(r.id, { key: r.key, tokens: {} });
       location.href = `?f=${r.id}${MOCK && API ? '&mock' : ''}`;
     } catch (e) { alert('Could not create the picture: ' + e.message); $('createBtn').disabled = false; $('createBtn').textContent = 'Create our picture'; }
@@ -333,6 +361,9 @@ function compose(x, { skip = -1, markers = true, hi = -1, live = null } = {}) {
   // hats off first (all hair-mode spots), then every face, back row first, so heads overlap correctly
   scene.spots.forEach((sp, i) => { if (modeOf(i) === 'hair' && sp.plateImg) x.drawImage(sp.plateImg, sp.plate[0], sp.plate[1]); });
   fam.spots.forEach((s, i) => {
+    // a person keeping their hat sits in front of the people behind: put their hat back on top of any hair drawn so far
+    const sp = scene.spots[i];
+    if (modeOf(i) !== 'hair' && sp.hatImg) x.drawImage(sp.hatImg, sp.hat[0], sp.hat[1]);
     if (live && live.i === i) { if (live.piece) x.drawImage(live.piece.canvas, live.piece.x, live.piece.y); }
     else if (i !== skip && faceImgs[i]) x.drawImage(faceImgs[i], s.x, s.y);
   });
