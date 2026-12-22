@@ -1,12 +1,12 @@
 # Together Portrait
 
 Can't all be home for the holidays? One family Christmas picture, made together:
-the organiser picks a setting (by the tree, by the fireplace, snow day) and a size (4, 6, 8, 10 or 12 people) and sends one link; each person
+the organiser picks a setting (by the tree, by the fireplace, snow day), a size (4, 6, 8, 10 or 12 people) and how many of them are kids, and sends one link; each person
 taps a spot and adds a selfie from wherever they are. Faces are lined up and colour-matched
 on the person's own device; only the cut-out face is uploaded.
 
 - `index.html` + `engine.js`: the app (static, GitHub Pages).
-- `scenes/{family,fire,snow}N.webp` + `.json`: the pictures and their face spots (made with `map.html`;
+- `scenes/{family,fire,snow}N.webp` + `.json` (and `…NkK` versions with K kids, listed in `EXTRA` in `index.html`): the pictures and their face spots (made with `map.html`;
   `"kid": true` marks a child's spot, shown as "child" when picking spots).
 - `scenes/plates/`: for "My hair" mode, per spot a hats-off patch (`key-i.webp`) and that person's own hat
   (`key-i-hat.webp`, put back on top when they keep their hat). Cut by `tools/plates.py <key> <plate.png>`

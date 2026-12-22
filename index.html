@@ -32,6 +32,9 @@
   .size.on { border-color:var(--gold); box-shadow:0 0 0 3px #f2c35b55; }
   .settings { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:10px; }
   .settings .size span { font-size:16px; }
+  .chips { display:flex; gap:8px; flex-wrap:wrap; margin-top:6px; }
+  .chip { background:#140e0b; border:2px solid var(--line); border-radius:99px; padding:7px 14px; color:var(--ink); font-weight:600; cursor:pointer; font-size:15px; }
+  .chip.on { border-color:var(--gold); box-shadow:0 0 0 3px #f2c35b55; }
   .names { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:8px; }
   .names label { font-size:13px; color:var(--dim); }
   .stage { position:relative; }
@@ -73,6 +76,8 @@
     <div class="card">
       <h2>2 · How many people?</h2>
       <div class="sizes" id="sizes"></div>
+      <div id="kidsBox"><h3 style="margin-top:14px">How many of them are kids?</h3>
+      <div class="chips" id="kids"></div></div>
     </div>
     <div class="card">
       <h2>3 · Name your picture</h2>
@@ -162,13 +167,22 @@ import { mk, load, dist, getFinder, getSegmenter, photoFromFile, findFace, findH
 
 // Apps Script web app URL (set after deploying apps-script/). Empty = practice mode in this browser.
 const API = 'https://script.google.com/macros/s/AKfycbwcVaK1UEwk7cZX_KU1X96M_shC_C5dbbZLNzqICYVkGE0mScH-dRJ_YUjImlNphqyC/exec';
-const SETTINGS = [
+const TP = window.TP || {};   // a private copy of the app can set its own scenes here
+const SETTINGS = TP.settings || [
   { id: 'family', name: '🎄 By the tree' },
   { id: 'fire',   name: '🔥 By the fireplace' },
   { id: 'snow',   name: '🛷 Snow day' },
 ];
-const SIZES = [4, 6, 8, 10, 12];
-const V = 'scenes6';   // bump when scenes/ files change, so browsers don't keep old copies
+const SIZES = TP.sizes || [4, 6, 8, 10, 12];
+// kids in each picture: the plain picture (e.g. fire8) has KIDS[set][n]; other counts are fire8k0, fire8k4 ...
+const KIDS = TP.kids || { family: { 4: 1, 6: 1, 8: 2, 10: 3, 12: 4 }, fire: { 4: 1, 6: 1, 8: 3, 10: 3, 12: 4 }, snow: { 4: 1, 6: 2, 8: 3, 10: 4, 12: 4 } };
+const EXTRA = ['family4k0', 'family4k2', 'family6k0', 'family6k3', 'family8k0', 'family8k4', 'family10k0', 'family10k5', 'family12k0', 'family12k6', 'fire4k0', 'fire4k2', 'fire6k0', 'fire6k3', 'fire8k0', 'fire8k4', 'fire10k0', 'fire10k5', 'fire12k0', 'fire12k6', 'snow4k0', 'snow4k2', 'snow6k0', 'snow6k3', 'snow8k0', 'snow8k4', 'snow10k0', 'snow10k5', 'snow12k0', 'snow12k6'];   // extra kid counts that exist, e.g. 'fire8k0'
+const kidOptions = (s, n) => {
+  const o = [{ k: KIDS[s][n], key: s + n }];
+  EXTRA.filter(e => e.startsWith(s + n + 'k')).forEach(e => o.push({ k: +e.slice((s + n + 'k').length), key: e }));
+  return o.sort((a, b) => a.k - b.k);
+};
+const V = 'scenes7';   // bump when scenes/ files change, so browsers don't keep old copies
 const $ = id => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
 const MOCK = !API || qs.has('mock');
@@ -257,12 +271,15 @@ const toScene = (canvas, ev) => { const r = canvas.getBoundingClientRect(), k = 
 // ================= HOME: start a picture =================
 async function home() {
   $('home').classList.remove('hidden');
-  let set = SETTINGS[0], n = 8;
-  const key = () => set.id + n;
+  let set = SETTINGS[0], n = SIZES.includes(8) ? 8 : SIZES[SIZES.length - 1], kids = null;
+  if (TP.title) $('title').value = TP.title;
+  const opts = () => kidOptions(set.id, n);
+  const pick = () => opts().find(o => o.k === kids) || opts().find(o => o.key === set.id + n);
+  const key = () => pick().key;
   const names = {};
   SETTINGS.forEach(t => {
     const b = document.createElement('button'); b.className = 'size'; b.type = 'button';
-    b.innerHTML = `<img src="scenes/${t.id}6.webp" alt=""><span>${t.name}</span>`;
+    b.innerHTML = `<img src="scenes/${t.id}${SIZES[Math.min(1, SIZES.length - 1)]}.webp" alt=""><span>${t.name}</span>`;
     b.onclick = () => { set = t; sizeButtons(); draw(); };
     $('settings').appendChild(b); t.btn = b;
   });
@@ -279,6 +296,14 @@ async function home() {
   async function draw() {
     SETTINGS.forEach(t => t.btn.classList.toggle('on', t === set));
     SIZES.forEach((m, j) => sizeBtns[j].classList.toggle('on', m === n));
+    const cur = pick(); $('kids').innerHTML = '';
+    $('kidsBox').classList.toggle('hidden', opts().length < 2);
+    opts().forEach(o => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'chip' + (o.key === cur.key ? ' on' : '');
+      b.textContent = o.k === 0 ? 'No kids' : o.k + (o.k === 1 ? ' kid' : ' kids');
+      b.onclick = () => { kids = o.k; draw(); };
+      $('kids').appendChild(b);
+    });
     const k = key(), ticket = ++drawing;
     const sc = await getScene(k); if (ticket !== drawing) return;
     const c = $('planPic'), x = c.getContext('2d');
