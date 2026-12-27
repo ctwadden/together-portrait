@@ -163,7 +163,7 @@
 <footer>Your selfie is processed on your own device. Only the cut-out face is saved, and it's deleted after the holidays.</footer>
 
 <script type="module">
-import { mk, load, dist, getFinder, getSegmenter, photoFromFile, findFace, findHead, processPhoto, alignTo, guessFace, cutFace, cutHead, hairStretch } from './engine.js?v=hair2';
+import { mk, load, dist, getFinder, getSegmenter, photoFromFile, findFace, findHead, processPhoto, alignTo, guessFace, cutFace, cutHead, hairStretch } from './engine.js?v=blend1';
 
 // Apps Script web app URL (set after deploying apps-script/). Empty = practice mode in this browser.
 const API = 'https://script.google.com/macros/s/AKfycbwcVaK1UEwk7cZX_KU1X96M_shC_C5dbbZLNzqICYVkGE0mScH-dRJ_YUjImlNphqyC/exec';
@@ -182,7 +182,7 @@ const kidOptions = (s, n) => {
   EXTRA.filter(e => e.startsWith(s + n + 'k')).forEach(e => o.push({ k: +e.slice((s + n + 'k').length), key: e }));
   return o.sort((a, b) => a.k - b.k);
 };
-const V = 'scenes7';   // bump when scenes/ files change, so browsers don't keep old copies
+const V = 'scenes8';   // bump when scenes/ files change, so browsers don't keep old copies
 const $ = id => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
 const MOCK = !API || qs.has('mock');
@@ -433,8 +433,9 @@ function openEditor(i) {
 function closeEditor() { editing = null; $('editCard').classList.add('hidden'); showFamily(); }
 function piece() {
   const e = editing, o = { size: +$('fHole').value, soft: +$('fSoft').value };
-  e.face.k = e.mode === 'hair' && e.head ? hairStretch(e.sp, e.eyes, e.face) : 1;
-  return e.mode === 'hair' && e.head ? cutHead(scene, e.sp, e.processed, e.face, e.head, o) : cutFace(scene, e.sp, e.processed, e.face, o);
+  const hair = e.mode === 'hair' && e.head;
+  e.face.k = Math.min(hair ? 1.2 : 1.08, hairStretch(e.sp, e.eyes, e.face));
+  return hair ? cutHead(scene, e.sp, e.processed, e.face, e.head, o) : cutFace(scene, e.sp, e.processed, e.face, { ...o, eyes: e.eyes });
 }
 const TIPS = {
   hat: 'Best results: face the camera, good light, no glasses, hair pulled back. Your hat comes with the sweater!',

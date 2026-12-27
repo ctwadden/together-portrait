@@ -56,7 +56,10 @@ export async function findFace(photo) {
   const fl = await getFinder(), L = (fl.detect(photo).faceLandmarks || [])[0];
   if (!L) return null;
   const P = i => ({ x: L[i].x * photo.width, y: L[i].y * photo.height }), t = keyPoints(P);
-  return { ...t, skin: skinOf(photo, t), fw: dist(P(234), P(454)) };   // fw: cheek to cheek
+  // oval: the outline of the face itself, taken a bit higher at the forehead (the hat covers the top)
+  const brow = Math.min(P(105).y, P(334).y);
+  const oval = OVAL.map(P).map(p => p.y < brow ? { x: p.x, y: brow - (brow - p.y) * 1.3 } : p);
+  return { ...t, skin: skinOf(photo, t), fw: dist(P(234), P(454)), oval };   // fw: cheek to cheek
 }
 // brightness + colour match to the spot's skin tone
 export function processPhoto(photo, eyes, spotSkin, { bright = 100, match = 70 } = {}) {
@@ -121,7 +124,9 @@ function blurAlpha(src, radius) {
   return big;
 }
 // Cut the lined-up face out for one spot. Returns { canvas, x, y } (a small PNG-able piece + where it goes).
-export function cutFace(scene, spot, processed, face, { size = 100, soft = 100 } = {}) {
+// With `eyes` (hat mode) only the selfie's own face is used, never the wall or hair beside it: where it is
+// narrower than the opening, the scene's cheek stays, and the skin tones are evened out across the seam.
+export function cutFace(scene, spot, processed, face, { size = 100, soft = 100, eyes = null } = {}) {
   const { W, H } = scene, feather = Math.round(spot.feather * soft / 100);
   const xs = spot.poly.map(p => p[0]), ys = spot.poly.map(p => p[1]);
   const k = size / 100, pad = feather + 6;
@@ -135,7 +140,100 @@ export function cutFace(scene, spot, processed, face, { size = 100, soft = 100 }
   x.globalCompositeOperation = 'destination-in';
   x.translate(spot.c.x, spot.c.y); x.scale(k, k); x.translate(-spot.c.x, -spot.c.y);
   x.drawImage(holeMask(spot, W, H, feather), 0, 0);
+  if (eyes && eyes.oval) {
+    const soften = Math.max(3, dist(spot.target.eA, spot.target.eB) * 0.16 * soft / 100);
+    const m = mk(w, h), mx = m.getContext('2d'), cr = Math.cos(face.r), sr = Math.sin(face.r);
+    mx.fillStyle = '#fff'; mx.beginPath();
+    eyes.oval.forEach((p, i) => {
+      const u = (p.x - processed.width / 2) * face.s * (face.k || 1), v = (p.y - processed.height / 2) * face.s;
+      const qx = face.x + u * cr - v * sr - x0, qy = face.y + u * sr + v * cr - y0;
+      i ? mx.lineTo(qx, qy) : mx.moveTo(qx, qy);
+    });
+    mx.closePath(); mx.fill();
+    // pull the edge in by the softness, so the fade ends at the face outline and not beyond it
+    mx.globalCompositeOperation = 'destination-out'; mx.lineWidth = soften * 1.6; mx.lineJoin = 'round'; mx.stroke();
+    x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'destination-in';
+    x.drawImage(blurAlpha(m, soften), 0, 0);
+    const hat = hatEdge(scene, spot, x0, y0, w, h);
+    if (hat) { x.globalCompositeOperation = 'destination-out'; x.drawImage(hat, 0, 0); }
+    if (spot.beard) ownSkin(c, holeMask(spot, W, H, feather), hat, spot, k, x0, y0);
+    else if (scene.bg) evenTone(c, scene.bg, x0, y0, dist(spot.target.eA, spot.target.eB));
+  }
   return { canvas: c, x: x0, y: y0 };
+}
+// Where the scene person's hat is (white, soft edge), so a face never smudges the brim. The hat is what
+// differs from the hats-off picture above the eyes, joined to the top of the opening.
+function hatEdge(scene, spot, x0, y0, w, h) {
+  if (!scene.bg || !spot.plateImg) return null;
+  const a = mk(w, h), ax = a.getContext('2d'); ax.drawImage(scene.bg, -x0, -y0);
+  const A = ax.getImageData(0, 0, w, h).data;
+  ax.drawImage(spot.plateImg, spot.plate[0] - x0, spot.plate[1] - y0);
+  const out = ax.getImageData(0, 0, w, h), B = out.data, n = w * h, hit = new Uint8Array(n), hat = new Float32Array(n), stack = [];
+  const { eA, eB, m } = spot.target, mid = avg(eA, eB), ed = dist(eA, eB), L = dist(mid, m), ux = (mid.x - m.x) / L, uy = (mid.y - m.y) / L;
+  for (let j = 0; j < n; j++) {
+    const i = j * 4, up = (x0 + j % w - mid.x) * ux + (y0 + (j / w | 0) - mid.y) * uy;
+    if (up > ed * 0.1 && Math.max(Math.abs(A[i] - B[i]), Math.abs(A[i + 1] - B[i + 1]), Math.abs(A[i + 2] - B[i + 2])) > 30) hit[j] = 1;
+  }
+  for (let j = 0; j < w * 3; j++) if (hit[j]) { hit[j] = 0; hat[j] = 255; stack.push(j); }
+  while (stack.length) {
+    const j = stack.pop(), X = j % w;
+    for (const k of [X ? j - 1 : -1, X < w - 1 ? j + 1 : -1, j - w, j + w]) if (k >= 0 && k < n && hit[k]) { hit[k] = 0; hat[k] = 255; stack.push(k); }
+  }
+  boxBlur(hat, w, h, 1);
+  for (let j = 0; j < n; j++) { B[j * 4] = B[j * 4 + 1] = B[j * 4 + 2] = 255; B[j * 4 + 3] = hat[j]; }
+  ax.putImageData(out, 0, 0);
+  return a;
+}
+// The scene person in this spot has a beard: fill the rest of the opening with the selfie's own skin tone
+// (spread out from its edge) so the beard doesn't show around the new face.
+function ownSkin(piece, hole, hat, spot, k, x0, y0) {
+  const w = piece.width, h = piece.height, x = piece.getContext('2d'), p = x.getImageData(0, 0, w, h).data, n = w * h;
+  const wt = new Float32Array(n), col = [0, 1, 2].map(() => new Float32Array(n));
+  for (let j = 0, i = 0; j < n; j++, i += 4) {
+    if (p[i + 3] < 40 || lum(p[i], p[i + 1], p[i + 2]) < 40) continue;
+    wt[j] = p[i + 3] / 255; for (let c = 0; c < 3; c++) col[c][j] = p[i + c] * wt[j];
+  }
+  const r = Math.max(3, Math.round(dist(spot.target.eA, spot.target.eB) * 0.25));
+  boxBlur(wt, w, h, r); col.forEach(f => boxBlur(f, w, h, r));
+  const f = mk(w, h), fx = f.getContext('2d'), d = fx.createImageData(w, h);
+  for (let j = 0, i = 0; j < n; j++, i += 4) if (wt[j] > 1e-4) {
+    const g = (Math.random() - 0.5) * 7;   // a little grain, so it doesn't look airbrushed
+    for (let c = 0; c < 3; c++) d.data[i + c] = col[c][j] / wt[j] + g; d.data[i + 3] = 255;
+  }
+  fx.putImageData(d, 0, 0);
+  fx.globalCompositeOperation = 'destination-in';
+  fx.setTransform(k, 0, 0, k, spot.c.x * (1 - k) - x0, spot.c.y * (1 - k) - y0); fx.drawImage(hole, 0, 0);
+  if (hat) { fx.setTransform(1, 0, 0, 1, 0, 0); fx.globalCompositeOperation = 'destination-out'; fx.drawImage(hat, 0, 0); }
+  x.globalCompositeOperation = 'destination-over'; x.drawImage(f, 0, 0);
+}
+function boxBlur(a, w, h, r) {
+  const b = new Float32Array(w * h), n = 2 * r + 1, cl = (v, m) => v < 0 ? 0 : v > m ? m : v;
+  for (let pass = 0; pass < 3; pass++) {
+    for (let y = 0; y < h; y++) { let s = 0; for (let i = -r; i <= r; i++) s += a[y * w + cl(i, w - 1)];
+      for (let x = 0; x < w; x++) { b[y * w + x] = s / n; s += a[y * w + cl(x + r + 1, w - 1)] - a[y * w + cl(x - r, w - 1)]; } }
+    for (let x = 0; x < w; x++) { let s = 0; for (let i = -r; i <= r; i++) s += b[cl(i, h - 1) * w + x];
+      for (let y = 0; y < h; y++) { a[y * w + x] = s / n; s += b[cl(y + r + 1, h - 1) * w + x] - b[cl(y - r, h - 1) * w + x]; } }
+  }
+  return a;
+}
+// Shift the face's colours so they meet the scene's skin at the seam; the shift fades towards the middle of the face.
+function evenTone(piece, bg, x0, y0, ed) {
+  const w = piece.width, h = piece.height, x = piece.getContext('2d'), d = x.getImageData(0, 0, w, h), p = d.data;
+  const q = bg.getContext('2d').getImageData(x0, y0, w, h).data, n = w * h;
+  const wt = new Float32Array(n), df = [0, 1, 2].map(() => new Float32Array(n));
+  const skin = (c, i) => c[i] > 60 && c[i] > c[i + 1] && c[i + 1] > c[i + 2] * 0.85 && lum(c[i], c[i + 1], c[i + 2]) > 45;
+  for (let j = 0, i = 0; j < n; j++, i += 4) {
+    const a = p[i + 3] / 255; if (a < 0.08 || a > 0.95 || !skin(p, i) || !skin(q, i)) continue;
+    const k = 4 * a * (1 - a); wt[j] = k;
+    for (let c = 0; c < 3; c++) df[c][j] = k * Math.max(-60, Math.min(60, q[i + c] - p[i + c]));
+  }
+  const r = Math.max(2, Math.round(ed * 0.22));
+  boxBlur(wt, w, h, r); df.forEach(f => boxBlur(f, w, h, r));
+  for (let j = 0, i = 0; j < n; j++, i += 4) {
+    if (!p[i + 3]) continue;
+    for (let c = 0; c < 3; c++) p[i + c] = p[i + c] + 0.85 * df[c][j] / (wt[j] + 0.04);
+  }
+  x.putImageData(d, 0, 0);
 }
 
 // ---- "my own hair" mode: head + hair cut-out from the selfie ----
