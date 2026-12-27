@@ -172,10 +172,13 @@ const SETTINGS = TP.settings || [
   { id: 'family', name: '🎄 By the tree' },
   { id: 'fire',   name: '🔥 By the fireplace' },
   { id: 'snow',   name: '🛷 Snow day' },
+  { id: 'hug',    name: '🍺 Thunder mugs', sizes: [2, 4] },     // a setting can have its own sizes
+  { id: 'cheers', name: '🍻 Thunder mugs: cheers!', sizes: [2, 4] },
 ];
 const SIZES = TP.sizes || [4, 6, 8, 10, 12];
+const sizesOf = t => t.sizes || SIZES;
 // kids in each picture: the plain picture (e.g. fire8) has KIDS[set][n]; other counts are fire8k0, fire8k4 ...
-const KIDS = TP.kids || { family: { 4: 1, 6: 1, 8: 2, 10: 3, 12: 4 }, fire: { 4: 1, 6: 1, 8: 3, 10: 3, 12: 4 }, snow: { 4: 1, 6: 2, 8: 3, 10: 4, 12: 4 } };
+const KIDS = TP.kids || { family: { 4: 1, 6: 1, 8: 2, 10: 3, 12: 4 }, fire: { 4: 1, 6: 1, 8: 3, 10: 3, 12: 4 }, snow: { 4: 1, 6: 2, 8: 3, 10: 4, 12: 4 }, hug: { 2: 0, 4: 0 }, cheers: { 2: 0, 4: 0 } };
 const EXTRA = ['family4k0', 'family4k2', 'family6k0', 'family6k3', 'family8k0', 'family8k4', 'family10k0', 'family10k5', 'family12k0', 'family12k6', 'fire4k0', 'fire4k2', 'fire6k0', 'fire6k3', 'fire8k0', 'fire8k4', 'fire10k0', 'fire10k5', 'fire12k0', 'fire12k6', 'snow4k0', 'snow4k2', 'snow6k0', 'snow6k3', 'snow8k0', 'snow8k4', 'snow10k0', 'snow10k5', 'snow12k0', 'snow12k6'];   // extra kid counts that exist, e.g. 'fire8k0'
 const kidOptions = (s, n) => {
   const o = [{ k: KIDS[s][n], key: s + n }];
@@ -279,23 +282,26 @@ async function home() {
   const names = {};
   SETTINGS.forEach(t => {
     const b = document.createElement('button'); b.className = 'size'; b.type = 'button';
-    b.innerHTML = `<img src="scenes/${t.id}${SIZES[Math.min(1, SIZES.length - 1)]}.webp" alt=""><span>${t.name}</span>`;
+    b.innerHTML = `<img src="scenes/${t.id}${sizesOf(t)[Math.min(1, sizesOf(t).length - 1)]}.webp" alt=""><span>${t.name}</span>`;
     b.onclick = () => { set = t; sizeButtons(); draw(); };
     $('settings').appendChild(b); t.btn = b;
   });
-  const sizeBtns = SIZES.map(m => {
-    const b = document.createElement('button'); b.className = 'size'; b.type = 'button';
-    b.onclick = () => { n = m; draw(); };
-    $('sizes').appendChild(b); return b;
-  });
+  let sizeBtns = [];
   function sizeButtons() {
-    SIZES.forEach((m, j) => { sizeBtns[j].innerHTML = `<img src="scenes/${set.id + m}.webp" alt=""><span>${m} people</span>`; });
+    if (!sizesOf(set).includes(n)) n = sizesOf(set).filter(m => m <= n).pop() || sizesOf(set)[0];   // nearest size this setting has
+    $('sizes').innerHTML = '';
+    sizeBtns = sizesOf(set).map(m => {
+      const b = document.createElement('button'); b.className = 'size'; b.type = 'button';
+      b.innerHTML = `<img src="scenes/${set.id + m}.webp" alt=""><span>${m} people</span>`;
+      b.onclick = () => { n = m; draw(); };
+      $('sizes').appendChild(b); return b;
+    });
   }
   sizeButtons();
   let drawing = 0;
   async function draw() {
     SETTINGS.forEach(t => t.btn.classList.toggle('on', t === set));
-    SIZES.forEach((m, j) => sizeBtns[j].classList.toggle('on', m === n));
+    sizesOf(set).forEach((m, j) => sizeBtns[j].classList.toggle('on', m === n));
     const cur = pick(); $('kids').innerHTML = '';
     $('kidsBox').classList.toggle('hidden', opts().length < 2);
     opts().forEach(o => {
@@ -408,7 +414,7 @@ function showFamily() {
     sp.textContent = `${i + 1}. ${s.name || (s.filled ? 'in' : 'open')}${s.filled ? ' ✓' : ''}${me.tokens[i] ? ' (you)' : ''}`;
     who.appendChild(sp);
   });
-  if (!editing) status(done === n ? 'Download it and send it to everyone!' : (Object.keys(me.tokens).length ? 'You\'re in! Waiting for the others.' : 'Tap your spot: tall at the back, kids at the front. Pick the sweater you like!'));
+  if (!editing) status(done === n ? 'Download it and send it to everyone!' : (Object.keys(me.tokens).length ? 'You\'re in! Waiting for the others.' : (scene.spots.some(sp => sp.kid) ? 'Tap your spot: tall at the back, kids at the front. Pick the sweater you like!' : 'Tap your spot. Pick the sweater you like!')));
 }
 const status = t => $('status').textContent = t;
 function copy(inp, btn) { inp.select(); navigator.clipboard.writeText(inp.value).then(() => { const t = btn.textContent; btn.textContent = 'Copied!'; setTimeout(() => btn.textContent = t, 1500); }); }
