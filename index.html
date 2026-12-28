@@ -33,6 +33,7 @@
   .settings { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:10px; }
   .settings .size span { font-size:16px; }
   .chips { display:flex; gap:8px; flex-wrap:wrap; margin-top:6px; }
+  .gl { margin:10px 0 4px; } .gl .chips { margin-top:6px; }
   .chip { background:#140e0b; border:2px solid var(--line); border-radius:99px; padding:7px 14px; color:var(--ink); font-weight:600; cursor:pointer; font-size:15px; }
   .chip.on { border-color:var(--gold); box-shadow:0 0 0 3px #f2c35b55; }
   .names { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:8px; }
@@ -143,6 +144,12 @@
           <p class="note" id="tip"></p>
           <div id="tune" class="hidden">
             <label class="sl">Face size <input type="range" id="fSize" min="80" max="125" value="100"><output></output></label>
+            <div class="gl"><span class="note">👓 Glasses</span><div class="chips" id="glasses" role="group" aria-label="Glasses"></div></div>
+            <p class="note" id="glTip">Wear glasses? For the best result take them off for the photo, then pick a pair here. They snap to your eyes.</p>
+            <div id="glTune" class="hidden">
+              <label class="sl">Glasses size <input type="range" id="gSize" min="70" max="140" value="100"><output></output></label>
+              <label class="sl">Glasses height <input type="range" id="gUp" min="-30" max="30" value="0"><output></output></label>
+            </div>
             <label class="sl">Brightness <input type="range" id="fBright" min="60" max="150" value="100"><output></output></label>
             <label class="sl">Match skin tone <input type="range" id="fMatch" min="0" max="100" value="70"><output></output></label>
             <label class="sl">Opening size <input type="range" id="fHole" min="85" max="120" value="100"><output></output></label>
@@ -163,7 +170,7 @@
 <footer>Your selfie is processed on your own device. Only the cut-out face is saved, and it's deleted after the holidays.</footer>
 
 <script type="module">
-import { mk, load, dist, getFinder, getSegmenter, photoFromFile, findFace, findHead, processPhoto, alignTo, guessFace, cutFace, cutHead, hairStretch } from './engine.js?v=blend1';
+import { mk, load, dist, getFinder, getSegmenter, photoFromFile, findFace, findHead, processPhoto, alignTo, guessFace, cutFace, cutHead, hairStretch, GLASSES, addGlasses, keepGlasses } from './engine.js?v=glasses1';
 
 // Apps Script web app URL (set after deploying apps-script/). Empty = practice mode in this browser.
 const API = 'https://script.google.com/macros/s/AKfycbwcVaK1UEwk7cZX_KU1X96M_shC_C5dbbZLNzqICYVkGE0mScH-dRJ_YUjImlNphqyC/exec';
@@ -428,7 +435,7 @@ function openEditor(i) {
   $('editTitle').textContent = `Spot ${i + 1}${s.name ? ' · ' + s.name : ''}`;
   $('myName').value = s.name || me.name || '';
   $('tune').classList.add('hidden'); $('saveBtn').disabled = true; $('editStatus').textContent = '';
-  ['fSize', 'fBright', 'fMatch', 'fHole', 'fSoft'].forEach(id => $(id).value = $(id).defaultValue); syncOut();
+  ['fSize', 'fBright', 'fMatch', 'fHole', 'fSoft', 'gSize', 'gUp'].forEach(id => $(id).value = $(id).defaultValue); syncOut(); setGlasses('none', false);
   $('removeBtn').classList.toggle('hidden', !(s.filled && (me.tokens[i] || me.key)));
   // zoom window around the spot
   const ed = dist(sp.target.eA, sp.target.eB), half = ed * 3.2;
@@ -441,10 +448,23 @@ function piece() {
   const e = editing, o = { size: +$('fHole').value, soft: +$('fSoft').value };
   const hair = e.mode === 'hair' && e.head;
   e.face.k = Math.min(hair ? 1.2 : 1.08, hairStretch(e.sp, e.eyes, e.face));
-  return hair ? cutHead(scene, e.sp, e.processed, e.face, e.head, o) : cutFace(scene, e.sp, e.processed, e.face, { ...o, eyes: e.eyes });
+  const p = hair ? cutHead(scene, e.sp, e.processed, e.face, e.head, o) : cutFace(scene, e.sp, e.processed, e.face, { ...o, eyes: e.eyes });
+  if (e.glasses === 'mine') return hair ? p : keepGlasses(scene, e.sp, p, e.processed, e.face, e.eyes);
+  return addGlasses(scene, e.sp, p, e.processed, e.face, e.eyes, e.glasses, { size: +$('gSize').value, up: +$('gUp').value, hatOn: !hair });
+}
+[['none', 'None'], ...Object.entries(GLASSES).map(([k, g]) => [k, g.name]), ['mine', 'Keep mine']].forEach(([k, name]) => {
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.dataset.g = k; b.textContent = name;
+  b.onclick = () => setGlasses(k); $('glasses').appendChild(b);
+});
+function setGlasses(k, redraw = true) {
+  if (!editing) return;
+  editing.glasses = k;
+  document.querySelectorAll('#glasses .chip').forEach(b => { const on = b.dataset.g === k; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $('glTune').classList.toggle('hidden', !GLASSES[k]);
+  if (redraw) drawZoom();
 }
 const TIPS = {
-  hat: 'Best results: face the camera, good light, no glasses, hair pulled back. Your hat comes with the sweater!',
+  hat: 'Best results: face the camera, good light, glasses off (add a pair below), hair pulled back. Your hat comes with the sweater!',
   hair: 'Your own hair, no hat. Best results: face the camera, good light, a plain wall behind you, hair off your face.'
 };
 async function setMode(m, redraw = true) {
@@ -497,7 +517,7 @@ function reprocess() {
 }
 function syncOut() { document.querySelectorAll('label.sl').forEach(l => l.querySelector('output').textContent = l.querySelector('input').value + '%'); }
 ['fBright', 'fMatch'].forEach(id => $(id).addEventListener('input', () => { syncOut(); if (editing && editing.photo) { reprocess(); drawZoom(); } }));
-['fHole', 'fSoft'].forEach(id => $(id).addEventListener('input', () => { syncOut(); drawZoom(); }));
+['fHole', 'fSoft', 'gSize', 'gUp'].forEach(id => $(id).addEventListener('input', () => { syncOut(); drawZoom(); }));
 $('fSize').addEventListener('input', () => { syncOut(); if (editing && editing.face) { editing.face.s = editing.baseS * $('fSize').value / 100; drawZoom(); } });
 $('selfieBtn').onclick = () => $('selfie').click();
 $('chooseBtn').onclick = () => $('file').click();

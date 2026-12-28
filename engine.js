@@ -163,7 +163,7 @@ export function cutFace(scene, spot, processed, face, { size = 100, soft = 100, 
 }
 // Where the scene person's hat is (white, soft edge), so a face never smudges the brim. The hat is what
 // differs from the hats-off picture above the eyes, joined to the top of the opening.
-function hatEdge(scene, spot, x0, y0, w, h) {
+function hatEdge(scene, spot, x0, y0, w, h, from = 0.1) {   // from: how far down to look, in eye-distances above the eyes
   if (!scene.bg || !spot.plateImg) return null;
   const a = mk(w, h), ax = a.getContext('2d'); ax.drawImage(scene.bg, -x0, -y0);
   const A = ax.getImageData(0, 0, w, h).data;
@@ -172,7 +172,7 @@ function hatEdge(scene, spot, x0, y0, w, h) {
   const { eA, eB, m } = spot.target, mid = avg(eA, eB), ed = dist(eA, eB), L = dist(mid, m), ux = (mid.x - m.x) / L, uy = (mid.y - m.y) / L;
   for (let j = 0; j < n; j++) {
     const i = j * 4, up = (x0 + j % w - mid.x) * ux + (y0 + (j / w | 0) - mid.y) * uy;
-    if (up > ed * 0.1 && Math.max(Math.abs(A[i] - B[i]), Math.abs(A[i + 1] - B[i + 1]), Math.abs(A[i + 2] - B[i + 2])) > 30) hit[j] = 1;
+    if (up > ed * from && Math.max(Math.abs(A[i] - B[i]), Math.abs(A[i + 1] - B[i + 1]), Math.abs(A[i + 2] - B[i + 2])) > 30) hit[j] = 1;
   }
   for (let j = 0; j < w * 3; j++) if (hit[j]) { hit[j] = 0; hat[j] = 255; stack.push(j); }
   while (stack.length) {
@@ -234,6 +234,88 @@ function evenTone(piece, bg, x0, y0, ed) {
     for (let c = 0; c < 3; c++) p[i + c] = p[i + c] + 0.85 * df[c][j] / (wt[j] + 0.04);
   }
   x.putImageData(d, 0, 0);
+}
+
+// ---- glasses ----
+export const GLASSES = {
+  black:    { name: 'Black',    shape: 'rect',  w: 0.066, c: ['#26262a', '#0c0c0e'] },
+  navy:     { name: 'Navy',     shape: 'rect',  w: 0.066, c: ['#24345a', '#121b33'] },
+  tortoise: { name: 'Tortoise', shape: 'soft',  w: 0.07,  c: ['#5a3216', '#2a1408'] },
+  gold:     { name: 'Round gold', shape: 'round', w: 0.03,  c: ['#c9a45a', '#80602a'] },
+  shades:   { name: 'Shades',   shape: 'soft',  w: 0.07,  c: ['#26262a', '#0a0a0c'], dark: true },
+};
+// a point in the selfie -> where it lands in the scene
+function toScenePt(p, processed, face) {
+  const u = (p.x - processed.width / 2) * face.s * (face.k || 1), v = (p.y - processed.height / 2) * face.s;
+  return { x: face.x + u * Math.cos(face.r) - v * Math.sin(face.r), y: face.y + u * Math.sin(face.r) + v * Math.cos(face.r) };
+}
+function grow(scene, piece, x0, y0, x1, y1) {   // a bigger copy of the piece that also covers this box
+  const X0 = Math.max(0, Math.floor(Math.min(piece.x, x0))), Y0 = Math.max(0, Math.floor(Math.min(piece.y, y0)));
+  const X1 = Math.min(scene.W, Math.ceil(Math.max(piece.x + piece.canvas.width, x1))), Y1 = Math.min(scene.H, Math.ceil(Math.max(piece.y + piece.canvas.height, y1)));
+  const c = mk(X1 - X0, Y1 - Y0); c.getContext('2d').drawImage(piece.canvas, piece.x - X0, piece.y - Y0);
+  return { canvas: c, x: X0, y: Y0 };
+}
+// Put a pair of glasses on a finished face or head piece, snapped to the eyes. size in %, up in % of the eye distance.
+export function addGlasses(scene, spot, piece, processed, face, eyes, style, { size = 100, up = 0, hatOn = false } = {}) {
+  const g = GLASSES[style]; if (!g) return piece;
+  const A = eyes ? toScenePt(eyes.eA, processed, face) : spot.target.eA, B = eyes ? toScenePt(eyes.eB, processed, face) : spot.target.eB;
+  const mid = avg(A, B), d = dist(A, B) * size / 100, R = d * 1.5, out = grow(scene, piece, mid.x - R, mid.y - R, mid.x + R, mid.y + R);
+  const x = out.canvas.getContext('2d'), th = ang(A, B), round = g.shape === 'round';
+  const lw = round ? 0.76 : 0.88, lh = round ? 0.76 : g.shape === 'soft' ? 0.68 : 0.6, cx = round ? 0.53 : 0.565;
+  const lens = side => { const q = new Path2D();
+    if (round) q.ellipse(side * cx, 0, lw / 2, lh / 2, 0, 0, 7);
+    else { const r = g.shape === 'soft' ? 0.24 : 0.13, l = side * cx - lw / 2;   // a little rounder at the bottom
+      q.roundRect(l, -lh / 2, lw, lh, [r * 0.8, r * 0.8, r * 1.25, r * 1.25]); }
+    return q; };
+  x.save();
+  x.translate(mid.x - out.x, mid.y - out.y); x.rotate(th); x.scale(d, d); x.translate(0, 0.05 - up / 100);
+  for (const side of [-1, 1]) {   // the glass
+    const L = lens(side); x.save(); x.clip(L);
+    x.fillStyle = g.dark ? 'rgba(14,14,18,.86)' : 'rgba(225,235,245,.05)'; x.fillRect(-2, -1, 4, 2);
+    const gl = x.createLinearGradient(side * cx - lw / 2, -lh / 2, side * cx + lw / 2, lh / 2);
+    gl.addColorStop(0, 'rgba(255,255,255,.17)'); gl.addColorStop(0.28, 'rgba(255,255,255,.05)'); gl.addColorStop(0.3, 'rgba(255,255,255,0)'); gl.addColorStop(1, 'rgba(255,255,255,.05)');
+    x.fillStyle = gl; x.fillRect(-2, -1, 4, 2); x.restore();
+  }
+  const frame = new Path2D(); frame.addPath(lens(-1)); frame.addPath(lens(1));
+  const b = cx - lw / 2, by = round ? -0.06 : -lh * 0.2;
+  frame.moveTo(-b, by); frame.quadraticCurveTo(0, by - 0.09, b, by);                       // bridge
+  const e = cx + lw / 2, hy = round ? -0.06 : -lh * 0.3;
+  const col = x.createLinearGradient(0, -lh / 2, 0, lh / 2); col.addColorStop(0, g.c[0]); col.addColorStop(1, g.c[1]);
+  // the arms run back along the temples and disappear under the hat
+  const w = out.canvas.width, h = out.canvas.height, l = mk(w, h), lx = l.getContext('2d');
+  lx.setTransform(x.getTransform()); lx.lineCap = 'butt';
+  if (hatOn) for (const sd of [-1, 1]) {   // with their own hair showing, the hair covers the arms
+    const f = lx.createLinearGradient(sd * e, 0, sd * (e + 0.3), 0); f.addColorStop(0, g.c[1]); f.addColorStop(0.45, g.c[1]); f.addColorStop(1, g.c[1] + '00');
+    lx.fillStyle = f; lx.beginPath(); lx.moveTo(sd * (e - 0.01), hy - g.w * 0.7); lx.lineTo(sd * (e + 0.3), hy - g.w * 0.1); lx.lineTo(sd * (e + 0.3), hy + g.w * 0.5); lx.lineTo(sd * (e - 0.01), hy + g.w * 0.7); lx.fill();
+  }
+  const hat = hatOn && hatEdge(scene, spot, out.x, out.y, w, h, -1.2);
+  if (hat) { lx.setTransform(1, 0, 0, 1, 0, 0); lx.globalCompositeOperation = 'destination-out'; lx.drawImage(hat, 0, 0); }
+  x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.drawImage(l, 0, 0); x.restore();
+  x.lineCap = 'round'; x.lineJoin = 'round'; x.strokeStyle = col; x.lineWidth = g.w * 0.85;
+  x.shadowColor = 'rgba(30,10,0,.5)'; x.shadowBlur = d * 0.08; x.shadowOffsetY = d * 0.05; x.stroke(frame);
+  x.shadowColor = 'transparent';
+  x.beginPath(); x.rect(-2, -1, 4, 1 - lh * 0.22); x.clip();                 // heavier along the brow, with a faint shine
+  if (!round) { x.lineWidth = g.w * 1.25; x.stroke(frame); }
+  x.translate(0, -g.w * 0.25); x.lineWidth = g.w * 0.14; x.strokeStyle = 'rgba(255,255,255,.16)'; x.stroke(frame);
+  x.restore();
+  return out;
+}
+// "Keep mine": bring back the whole band of the selfie around the eyes, so real frames aren't faded out at the temples.
+export function keepGlasses(scene, spot, piece, processed, face, eyes) {
+  if (!eyes || !eyes.oval) return piece;
+  const pts = eyes.oval.map(p => toScenePt(p, processed, face)), A = toScenePt(eyes.eA, processed, face), B = toScenePt(eyes.eB, processed, face);
+  const mid = avg(A, B), d = dist(A, B), R = d * 1.5, out = grow(scene, piece, mid.x - R, mid.y - R, mid.x + R, mid.y + R);
+  const w = out.canvas.width, h = out.canvas.height, l = mk(w, h), x = l.getContext('2d'), m = mk(w, h), mx = m.getContext('2d');
+  mx.fillStyle = '#fff'; mx.beginPath(); pts.forEach((p, i) => i ? mx.lineTo(p.x - out.x, p.y - out.y) : mx.moveTo(p.x - out.x, p.y - out.y)); mx.closePath(); mx.fill();
+  mx.globalCompositeOperation = 'destination-in'; mx.translate(mid.x - out.x, mid.y - out.y); mx.rotate(ang(A, B));
+  mx.beginPath(); mx.roundRect(-d * 1.4, -d * 0.42, d * 2.8, d * 1.0, d * 0.25); mx.fill();
+  x.save(); x.translate(-out.x, -out.y); drawPhoto(x, processed, face); x.restore();
+  x.globalCompositeOperation = 'destination-in'; x.drawImage(blurAlpha(m, Math.max(2, d * 0.05)), 0, 0);
+  const hat = hatEdge(scene, spot, out.x, out.y, w, h, -1.2);
+  if (hat) { x.globalCompositeOperation = 'destination-out'; x.drawImage(hat, 0, 0); }
+  if (scene.bg && !spot.beard) evenTone(l, scene.bg, out.x, out.y, d);
+  out.canvas.getContext('2d').drawImage(l, 0, 0);
+  return out;
 }
 
 // ---- "my own hair" mode: head + hair cut-out from the selfie ----
